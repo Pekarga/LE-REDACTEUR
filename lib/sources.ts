@@ -93,7 +93,7 @@ export function citations(texte: string): Citation[] {
 function norme(s: string): string {
   return s
     .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[’`]/g, "'")
     .replace(/\s+/g, " ")

@@ -3,6 +3,7 @@ import path from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 import { extractText, getDocumentProxy } from "unpdf";
+import { lisible } from "./lisibilite";
 
 export type FileKind = "pdf" | "docx" | "odt" | "text" | "image";
 
@@ -68,7 +69,13 @@ export async function readText(filePath: string, kind: FileKind): Promise<string
     if (kind === "pdf") {
       const pdf = await getDocumentProxy(new Uint8Array(buffer));
       const { text } = await extractText(pdf, { mergePages: true });
-      return clean(Array.isArray(text) ? text.join("\n\n") : text);
+      const texte = clean(Array.isArray(text) ? text.join("\n\n") : text);
+      // Couche de texte brouillée (polices mal encodées, texte d'un ancien scanner) : le PDF est lu comme un scan.
+      if (texte.replace(/\s/g, "").length >= 40 && !lisible(texte)) {
+        console.warn("[readText] texte du PDF illisible, lecture comme un scan :", filePath);
+        return "";
+      }
+      return texte;
     }
   } catch (err) {
     console.error("[readText]", filePath, err);

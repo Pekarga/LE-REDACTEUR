@@ -3,6 +3,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { DATA_DIR, FILES_DIR } from "./paths";
+import { lisible } from "./lisibilite";
 import { MISE_EN_FORME_DEFAUT } from "./style";
 import type {
   ALire,
@@ -883,6 +884,36 @@ export function remettreScansEnLecture(): number {
     .run();
   setSetting("reprise_scans", "1");
   return Number(r.changes);
+}
+
+/**
+ * Scans lus de travers par les versions précédentes (page couchée ou à l'envers, couche de texte brouillée) :
+ * leur texte illisible est effacé et ils sont remis en lecture, une seule fois. Les dossiers concernés sont
+ * analysés de nouveau quand leurs pièces sont relues.
+ */
+export function relireTextesIllisibles(): { signes: number; pieces: number } {
+  if (getSetting("relecture_illisibles") === "1") return { signes: 0, pieces: 0 };
+  const d = getDb();
+  const scan = (nom: string) => /\.(pdf|jpe?g|png|webp)$/i.test(nom);
+  const effacerOcr = (chemin: string | null) => {
+    if (chemin) fs.rmSync(`${chemin}.ocr.txt`, { force: true });
+  };
+  let signes = 0;
+  for (const r of d.prepare("SELECT id, nom_fichier, chemin, texte FROM signes WHERE status = 'ready' AND texte != ''").all() as Row[]) {
+    if (!scan(str(r.nom_fichier)) || lisible(str(r.texte))) continue;
+    effacerOcr((r.chemin as string) ?? null);
+    d.prepare("UPDATE signes SET status = 'a_lire', error = NULL, texte = '' WHERE id = ?").run(String(r.id));
+    signes++;
+  }
+  let pieces = 0;
+  for (const r of d.prepare("SELECT id, nom, chemin, texte FROM pieces WHERE texte != ''").all() as Row[]) {
+    if (!scan(str(r.nom)) || lisible(str(r.texte))) continue;
+    effacerOcr(String(r.chemin));
+    d.prepare("UPDATE pieces SET texte = '', lecture = 'attente' WHERE id = ?").run(String(r.id));
+    pieces++;
+  }
+  setSetting("relecture_illisibles", "1");
+  return { signes, pieces };
 }
 
 export function statistiques(): { signes: number; dossiers: number; pieces: number; courriers: number } {

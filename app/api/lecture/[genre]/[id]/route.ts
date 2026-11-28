@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { guard } from "@/lib/auth";
 import { getPiece, getSigne, getSigneFiles, updatePiece, updateSigne } from "@/lib/db";
 import { writeOcr } from "@/lib/files";
+import { lisible, sansDebris } from "@/lib/lisibilite";
 import { lancerDossier, lancerSigne } from "@/lib/process";
 
 export const runtime = "nodejs";
@@ -19,12 +20,14 @@ export async function POST(req: NextRequest, { params }: Ctx) {
   if (denied) return denied;
   const { genre, id } = await params;
   const body = (await req.json().catch(() => ({}))) as { texte?: unknown; echec?: unknown };
-  const texte = typeof body.texte === "string" ? body.texte.slice(0, 300_000).trim() : "";
+  // Les lignes de débris (tampons, signatures, traits) sont retirées ; un texte qui reste illisible n'est pas gardé.
+  const brut = typeof body.texte === "string" ? sansDebris(body.texte.slice(0, 300_000)) : "";
+  const texte = brut.replace(/\s/g, "").length >= 40 && lisible(brut) ? brut : "";
 
   if (genre === "signe") {
     const files = getSigneFiles(id);
     if (!getSigne(id) || !files?.chemin) return Response.json({ error: "Courrier introuvable." }, { status: 404 });
-    if (texte.replace(/\s/g, "").length >= 40) {
+    if (texte) {
       await writeOcr(files.chemin, texte);
       updateSigne(id, { status: "processing", error: null });
       lancerSigne(id);

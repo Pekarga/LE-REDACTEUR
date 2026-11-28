@@ -22,7 +22,7 @@ Windows peut afficher « Windows a protégé votre ordinateur », car l'installa
 
 L'application n'a besoin ni de clé ni d'Internet. Elle lit les courriers Word, les PDF et les fichiers texte, reprend la mise en page et les formules de vos modèles et assemble le projet à partir de vos consignes.
 
-Les photos et les PDF scannés sont lus sur l'ordinateur par reconnaissance de caractères (Tesseract, en français). La lecture tourne **en arrière-plan**, un fichier après l'autre, pendant que vous travaillez ; la barre d'état indique la progression. Si l'application est fermée en cours de route, la lecture reprend au démarrage suivant. Un scan pâle ou de travers se lit moins bien : vérifiez l'en-tête dans « Réglages du modèle ».
+Les photos et les PDF scannés sont lus sur l'ordinateur par reconnaissance de caractères (Tesseract, en français). La lecture tourne **en arrière-plan**, un fichier après l'autre, pendant que vous travaillez ; la barre d'état indique la progression. Si l'application est fermée en cours de route, la lecture reprend au démarrage suivant. Une page passée couchée ou à l'envers dans le scanner est relue tournée, et une photo de téléphone est redressée. Un PDF dont le texte est brouillé (polices mal encodées) est lu comme un scan, et les lignes de débris (tampons, signatures) sont retirées. Un texte qui reste illisible n'est pas gardé : le courrier est signalé pour que vous en déposiez une version plus nette. Les scans mal lus par les versions précédentes sont relus automatiquement une fois. Vérifiez l'en-tête dans « Réglages du modèle ».
 
 ## Rédaction par le modèle installé sur l'ordinateur
 
@@ -62,7 +62,7 @@ npm run build
 npm start
 ```
 
-Puis ouvrez http://localhost:3000. Pour développer : `npm run dev`. Tests de la relecture et du contrôle des références : `node --test scripts/test-relecture.mjs scripts/test-sources.mjs`.
+Puis ouvrez http://localhost:3000. Pour développer : `npm run dev`. Tests de la relecture, du contrôle des références et de la lisibilité : `node --test scripts/test-relecture.mjs scripts/test-sources.mjs scripts/test-lisibilite.mjs`.
 
 ## Où sont mes données ?
 

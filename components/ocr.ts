@@ -2,7 +2,9 @@
  * Lecture des scans sur l'ordinateur, sans Internet : pdf.js affiche les pages d'un PDF,
  * Tesseract (reconnaissance de caractères, français) en lit le texte. Les fichiers viennent de
  * public/ocr (copiés par scripts/copier-ocr.mjs). La lecture tourne en arrière-plan (LecteurScans).
+ * Une page scannée couchée ou à l'envers donne une suite de signes : elle est relue tournée.
  */
+import { SEUIL_LISIBLE, noteLisibilite } from "@/lib/lisibilite";
 
 type PdfPage = {
   getViewport: (o: { scale: number }) => { width: number; height: number };
@@ -28,6 +30,8 @@ type Tess = { createWorker: (lang: string, oem: number, options: Record<string, 
 const PAGES_MAX = 8;
 /** Largeur de rendu d'une page (en pixels) : environ 200 points par pouce pour une page A4. */
 const LARGEUR = 1700;
+/** Plus grand côté d'une photo, une fois mise à l'échelle. */
+const COTE_MAX = 3200;
 
 const url = (p: string) => new URL(p, window.location.href).href;
 
@@ -82,6 +86,57 @@ async function pageEnImage(page: PdfPage): Promise<HTMLCanvasElement> {
   return canvas;
 }
 
+/** Une photo, redressée selon son orientation (téléphone) et mise à une taille lisible. */
+async function imageEnCanvas(fichier: File): Promise<HTMLCanvasElement> {
+  const bmp = await createImageBitmap(fichier, { imageOrientation: "from-image" });
+  // Une petite image est agrandie (les lettres doivent faire une vingtaine de pixels), une grande réduite.
+  const echelle = Math.min(COTE_MAX / Math.max(bmp.width, bmp.height), Math.max(1, Math.min(2, LARGEUR / Math.min(bmp.width, bmp.height))));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bmp.width * echelle);
+  canvas.height = Math.round(bmp.height * echelle);
+  const ctx = canvas.getContext("2d")!;
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return canvas;
+}
+
+function tourner(source: HTMLCanvasElement, angle: 90 | 180 | 270): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = angle === 180 ? source.width : source.height;
+  canvas.height = angle === 180 ? source.height : source.width;
+  const ctx = canvas.getContext("2d")!;
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((angle * Math.PI) / 180);
+  ctx.drawImage(source, -source.width / 2, -source.height / 2);
+  return canvas;
+}
+
+/**
+ * Lit une page. Si le texte obtenu n'est qu'une suite de signes (page couchée ou à l'envers dans le
+ * scanner), la page est relue tournée d'un quart de tour, dans l'autre sens, puis retournée, et la
+ * lecture la plus lisible est gardée.
+ */
+async function lirePage(page: HTMLCanvasElement, lecteur: TessWorker): Promise<string> {
+  let meilleur = (await lecteur.recognize(page)).data.text;
+  let note = noteLisibilite(meilleur);
+  // Une page blanche ou presque n'a pas besoin d'être retournée.
+  if (note >= SEUIL_LISIBLE || meilleur.replace(/\s/g, "").length < 30) return meilleur;
+  for (const angle of [90, 270, 180] as const) {
+    const tournee = tourner(page, angle);
+    const texte = (await lecteur.recognize(tournee)).data.text;
+    tournee.width = tournee.height = 0;
+    const n = noteLisibilite(texte);
+    if (n > note) {
+      meilleur = texte;
+      note = n;
+    }
+    if (note >= SEUIL_LISIBLE) break;
+  }
+  return meilleur;
+}
+
 function nettoyer(texte: string): string {
   return texte
     .replace(/[ \t]+\n/g, "\n")
@@ -103,7 +158,12 @@ export async function ouvrirLecteur(): Promise<Lecteur> {
 export async function lireFichier(fichier: File, lecteur: Lecteur, etat?: (page: string) => void): Promise<string> {
   if (!estPdf(fichier)) {
     etat?.("");
-    return nettoyer((await lecteur.recognize(fichier)).data.text);
+    const image = await imageEnCanvas(fichier);
+    try {
+      return nettoyer(await lirePage(image, lecteur));
+    } finally {
+      image.width = image.height = 0;
+    }
   }
   const lib = await pdfjs();
   const tache = lib.getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) });
@@ -115,7 +175,7 @@ export async function lireFichier(fichier: File, lecteur: Lecteur, etat?: (page:
       etat?.(n > 1 ? `page ${p}/${n}` : "");
       const page = await doc.getPage(p);
       const canvas = await pageEnImage(page);
-      textes.push((await lecteur.recognize(canvas)).data.text);
+      textes.push(await lirePage(canvas, lecteur));
       page.cleanup?.();
       canvas.width = canvas.height = 0;
     }

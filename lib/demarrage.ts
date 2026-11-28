@@ -1,4 +1,4 @@
-import { remettreScansEnLecture, travauxInterrompus } from "./db";
+import { relireTextesIllisibles, remettreScansEnLecture, travauxInterrompus } from "./db";
 import { lancerCourrier, lancerDossier, lancerSigne } from "./process";
 import { sauvegardeAuto } from "./sauvegarde";
 
@@ -15,6 +15,10 @@ export function demarrer(): void {
     try {
       const repris = remettreScansEnLecture();
       if (repris) console.log(`[démarrage] ${repris} courrier(s) scanné(s) remis en lecture`);
+      const relus = relireTextesIllisibles();
+      if (relus.signes || relus.pieces) {
+        console.log(`[démarrage] textes illisibles remis en lecture : ${relus.signes} courrier(s) signé(s), ${relus.pieces} pièce(s)`);
+      }
       const t = travauxInterrompus();
       for (const id of t.dossiers) lancerDossier(id);
       for (const c of t.courriers) lancerCourrier(c.id, c.dossierId);

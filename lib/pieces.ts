@@ -2,6 +2,7 @@ import { hasClaude } from "./config";
 import { createPiece, updatePiece } from "./db";
 import { fileKind, readText } from "./extract";
 import { extOf, sansTexte, writeOcr, writeUpload } from "./files";
+import { lisible, sansDebris } from "./lisibilite";
 import type { PieceRole } from "./types";
 
 /**
@@ -31,8 +32,9 @@ export async function ajouterPieces(
     });
     await writeUpload(f, chemin);
     let texte = kind === "image" ? "" : await readText(chemin, kind);
-    const lu = ocr.get(f.name);
-    if (lu && sansTexte(texte)) {
+    const ocrBrut = ocr.get(f.name);
+    const lu = ocrBrut ? sansDebris(ocrBrut) : "";
+    if (lu && sansTexte(texte) && lisible(lu)) {
       texte = lu;
       await writeOcr(chemin, lu);
     }

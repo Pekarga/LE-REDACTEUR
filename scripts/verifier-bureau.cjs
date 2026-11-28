@@ -83,28 +83,47 @@ async function verifierScan(page) {
       "de ma consideration distinguee.",
     ];
     lignes.forEach((l, i) => x.fillText(l, 120, 220 + i * 62));
-    return c.toDataURL("image/jpeg", 0.9).split(",")[1];
+    // La même page passée à l'envers dans le scanner.
+    const r = document.createElement("canvas");
+    r.width = c.width;
+    r.height = c.height;
+    const y = r.getContext("2d");
+    y.translate(r.width, r.height);
+    y.rotate(Math.PI);
+    y.drawImage(c, 0, 0);
+    return [c, r].map((k) => k.toDataURL("image/jpeg", 0.9).split(",")[1]);
   });
   const debut = Date.now();
-  await page.locator(".lucarne input[type=file]").setInputFiles({
-    name: "courrier-scanne.pdf",
-    mimeType: "application/pdf",
-    buffer: pdfScanne(Buffer.from(jpeg, "base64")),
-  });
+  await page.locator(".lucarne input[type=file]").setInputFiles([
+    { name: "courrier-scanne.pdf", mimeType: "application/pdf", buffer: pdfScanne(Buffer.from(jpeg[0], "base64")) },
+    { name: "courrier-a-l-envers.pdf", mimeType: "application/pdf", buffer: pdfScanne(Buffer.from(jpeg[1], "base64")) },
+  ]);
   await page.waitForFunction(
     () => document.querySelector(".signe-row") && !document.querySelector(".spinner") && !document.querySelector(".upload-strip"),
     null,
     { timeout: 240000 },
   );
-  const signe = await page.evaluate(async () => {
-    const { signes } = await (await fetch("/api/signes")).json();
-    const s = signes.find((x) => x.nomFichier === "courrier-scanne.pdf");
-    return s ? (await (await fetch(`/api/signes/${s.id}`)).json()).signe : null;
-  });
+  const lire = (nom) =>
+    page.evaluate(async (nom) => {
+      const { signes } = await (await fetch("/api/signes")).json();
+      const s = signes.find((x) => x.nomFichier === nom);
+      return s ? (await (await fetch(`/api/signes/${s.id}`)).json()).signe : null;
+    }, nom);
+  for (let i = 0; i < 60; i++) {
+    const etats = await Promise.all(["courrier-scanne.pdf", "courrier-a-l-envers.pdf"].map(async (n) => (await lire(n))?.status));
+    if (etats.every((e) => e === "ready" || e === "error")) break;
+    await page.waitForTimeout(3000);
+  }
+  const signe = await lire("courrier-scanne.pdf");
   console.log(`\nScan lu en ${Math.round((Date.now() - debut) / 1000)} s :`, signe?.status, signe?.error ?? "");
   console.log((signe?.texte ?? "").slice(0, 400));
   await page.screenshot({ path: path.join(sortie, "verification-scan.png") }).catch(() => {});
   if (signe?.status !== "ready" || !/modification/i.test(signe.texte)) return "le courrier scanné n'a pas été lu";
+  // La page à l'envers est relue tournée : son texte doit être aussi lisible.
+  const envers = await lire("courrier-a-l-envers.pdf");
+  console.log(`Scan à l'envers :`, envers?.status, envers?.error ?? "");
+  console.log((envers?.texte ?? "").slice(0, 200));
+  if (envers?.status !== "ready" || !/modification/i.test(envers.texte)) return "le courrier scanné à l'envers n'a pas été lu";
   return null;
 }
 
