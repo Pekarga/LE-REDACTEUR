@@ -17,6 +17,7 @@ import {
   PowerIcon,
   PrinterIcon,
   SaveIcon,
+  ScanIcon,
   SearchIcon,
   StarIcon,
   TemplateIcon,
@@ -191,6 +192,7 @@ function BarreOutils({ actions }: { actions: ShellActions | null }) {
       <Outil onClick={actions?.pdf} disabled={!actions?.pdf} title={actions?.pdf ? undefined : sans} icon={<PdfIcon size={28} />} label="Exporter PDF" />
       <Outil onClick={actions?.word} disabled={!actions?.word} title={actions?.word ? undefined : sans} icon={<WordIcon size={28} />} label="Exporter Word" />
       <span className="tool-sep" />
+      <Outil href="/ocr" icon={<ScanIcon size={26} />} label="OCR" active={path.startsWith("/ocr")} title="Lire le texte d'un scan ou d'une photo, sans Internet" />
       <Outil href="/courriers" icon={<HistoryIcon size={26} />} label="Historique" active={path === "/courriers"} />
       <Outil href="/reglages" icon={<GearIcon size={26} />} label="Paramètres" active={path.startsWith("/reglages")} />
       <Outil href="/a-propos" icon={<InfoIcon size={26} />} label="À propos" active={path.startsWith("/a-propos")} />
@@ -207,6 +209,7 @@ function MenuLateral() {
     { href: "/courriers", label: "Mes courriers", icon: <LetterIcon size={22} />, on: path.startsWith("/courriers") },
     { href: "/signes", label: "Modèles signés", icon: <StarIcon size={22} filled />, on: path.startsWith("/signes") },
     { href: "/recherche", label: "Recherche", icon: <SearchIcon size={22} />, on: path.startsWith("/recherche") },
+    { href: "/ocr", label: "OCR : lire un scan", icon: <ScanIcon size={22} />, on: path.startsWith("/ocr") },
   ];
   return (
     <aside className="side no-print">

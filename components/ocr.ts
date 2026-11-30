@@ -1,14 +1,15 @@
 /**
- * Lecture des scans sur l'ordinateur, sans Internet : pdf.js affiche les pages d'un PDF,
+ * OCR : lecture des scans sur l'ordinateur, sans Internet ni clé. pdf.js affiche les pages d'un PDF,
  * Tesseract (reconnaissance de caractères, français) en lit le texte. Les fichiers viennent de
- * public/ocr (copiés par scripts/copier-ocr.mjs). La lecture tourne en arrière-plan (LecteurScans).
+ * public/ocr (copiés par scripts/copier-ocr.mjs). La lecture tourne en arrière-plan (LecteurScans) pour
+ * les modèles et les pièces, et à la demande dans la page OCR.
  * Une page scannée couchée ou à l'envers donne une suite de signes : elle est relue tournée.
  */
 import { SEUIL_LISIBLE, noteLisibilite } from "@/lib/lisibilite";
 
 type PdfPage = {
   getViewport: (o: { scale: number }) => { width: number; height: number };
-  getTextContent: () => Promise<{ items: { str?: string }[] }>;
+  getTextContent: () => Promise<{ items: { str?: string; hasEOL?: boolean }[] }>;
   render: (o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas?: HTMLCanvasElement }) => {
     promise: Promise<void>;
   };
@@ -26,7 +27,7 @@ type TessWorker = {
 };
 type Tess = { createWorker: (lang: string, oem: number, options: Record<string, unknown>) => Promise<TessWorker> };
 
-/** Pages lues au plus par fichier : un courrier signé tient en quelques pages. */
+/** Pages lues au plus par fichier en arrière-plan : un courrier signé tient en quelques pages. */
 const PAGES_MAX = 8;
 /** Largeur de rendu d'une page (en pixels) : environ 200 points par pouce pour une page A4. */
 const LARGEUR = 1700;
@@ -144,6 +145,17 @@ function nettoyer(texte: string): string {
     .trim();
 }
 
+/** Le texte d'une page de PDF qui en contient un vrai (PDF tiré de Word) : inutile de la lire en image. */
+async function coucheTexte(page: PdfPage): Promise<string> {
+  try {
+    const { items } = await page.getTextContent();
+    const texte = items.map((i) => (i.str ?? "") + (i.hasEOL ? "\n" : "")).join("");
+    return texte.replace(/\s/g, "").length >= 40 && noteLisibilite(texte) >= SEUIL_LISIBLE ? texte : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Lecteur de texte (Tesseract, français), gardé ouvert pour lire une série de fichiers. */
 export type Lecteur = TessWorker;
 
@@ -151,16 +163,23 @@ export async function ouvrirLecteur(): Promise<Lecteur> {
   return nouveauLecteur();
 }
 
+export type Lu = { texte: string; pages: number; pagesTotal: number };
+
 /**
- * Lit le texte d'un scan (PDF sans texte, toutes ses pages jusqu'à 8) ou d'une photo.
- * etat reçoit la page en cours, pour l'afficher.
+ * Lit le texte d'un scan (PDF, page par page) ou d'une photo. etat reçoit la page en cours, pour l'afficher.
+ * Les pages d'un PDF qui ont déjà un vrai texte sont reprises telles quelles.
  */
-export async function lireFichier(fichier: File, lecteur: Lecteur, etat?: (page: string) => void): Promise<string> {
+export async function lireDocument(
+  fichier: File,
+  lecteur: Lecteur,
+  etat?: (page: string) => void,
+  pagesMax = PAGES_MAX,
+): Promise<Lu> {
   if (!estPdf(fichier)) {
     etat?.("");
     const image = await imageEnCanvas(fichier);
     try {
-      return nettoyer(await lirePage(image, lecteur));
+      return { texte: nettoyer(await lirePage(image, lecteur)), pages: 1, pagesTotal: 1 };
     } finally {
       image.width = image.height = 0;
     }
@@ -169,18 +188,59 @@ export async function lireFichier(fichier: File, lecteur: Lecteur, etat?: (page:
   const tache = lib.getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) });
   try {
     const doc = await tache.promise;
-    const n = Math.min(doc.numPages, PAGES_MAX);
+    const n = Math.min(doc.numPages, pagesMax);
     const textes: string[] = [];
     for (let p = 1; p <= n; p++) {
       etat?.(n > 1 ? `page ${p}/${n}` : "");
       const page = await doc.getPage(p);
-      const canvas = await pageEnImage(page);
-      textes.push(await lirePage(canvas, lecteur));
+      const deja = await coucheTexte(page);
+      if (deja) {
+        textes.push(deja);
+      } else {
+        const canvas = await pageEnImage(page);
+        textes.push(await lirePage(canvas, lecteur));
+        canvas.width = canvas.height = 0;
+      }
       page.cleanup?.();
-      canvas.width = canvas.height = 0;
     }
-    return nettoyer(textes.join("\n\n"));
+    return { texte: nettoyer(textes.join("\n\n")), pages: n, pagesTotal: doc.numPages };
   } finally {
     await tache.destroy?.().catch(() => {});
   }
+}
+
+/** Lit le texte d'un scan (PDF sans texte, ses 8 premières pages) ou d'une photo. */
+export async function lireFichier(fichier: File, lecteur: Lecteur, etat?: (page: string) => void): Promise<string> {
+  return (await lireDocument(fichier, lecteur, etat)).texte;
+}
+
+/*
+ * Une lecture demandée par l'agent (page OCR) passe avant la lecture des scans en arrière-plan : celle-ci
+ * attend, entre deux fichiers, que l'agent ait fini. Deux lectures à la fois ralentiraient tout l'ordinateur.
+ */
+let demandes = 0;
+let reveils: (() => void)[] = [];
+
+/** Signale une lecture demandée ; la fonction rendue la termine. */
+export function lectureDemandee(): () => void {
+  demandes++;
+  let fini = false;
+  return () => {
+    if (fini) return;
+    fini = true;
+    demandes--;
+    if (!demandes) {
+      const r = reveils;
+      reveils = [];
+      r.forEach((f) => f());
+    }
+  };
+}
+
+export function lecturesDemandees(): boolean {
+  return demandes > 0;
+}
+
+export function apresLecturesDemandees(): Promise<void> {
+  return demandes ? new Promise((ok) => reveils.push(ok)) : Promise.resolve();
 }

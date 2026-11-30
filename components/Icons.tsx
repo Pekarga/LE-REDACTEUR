@@ -99,6 +99,10 @@ export const RedoIcon = ({ size }: P) => (
 export const EyeIcon = ({ size }: P) => (
   <svg {...base(size)}><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>
 );
+/** OCR : une page de texte dans le cadre d'un scanner. */
+export const ScanIcon = ({ size }: P) => (
+  <svg {...base(size)}><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" /><path d="M7.5 8.5h9M7.5 12h9M7.5 15.5h5.5" /></svg>
+);
 export const BulbIcon = ({ size }: P) => (
   <svg {...base(size)}><path d="M9 18h6M10 21h4" /><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3Z" /></svg>
 );

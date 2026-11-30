@@ -82,7 +82,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
   text-decoration: none; font-weight: 600; font-size: 0.9rem; cursor: pointer; box-shadow: 0 1px 2px rgba(20, 40, 60, 0.08); white-space: nowrap;
 }
 .tool svg { color: #3a4856; }
-.tool:hover:not(:disabled) { border-color: #f3b56b; background: #fff8ef; }
+.tool:hover:not(:disabled):not(.active) { border-color: #f3b56b; background: #fff8ef; }
 .tool.active { background: var(--orange-grad); color: #fff; border-color: #e77400; box-shadow: 0 3px 8px rgba(239, 125, 0, 0.35); }
 .tool.active svg { color: #fff; }
 .tool:disabled { opacity: 0.45; cursor: default; }

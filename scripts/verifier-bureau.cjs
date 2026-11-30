@@ -56,10 +56,9 @@ function pdfScanne(jpeg) {
 }
 
 /** Dépose un courrier signé scanné et vérifie que son texte est lu sur l'ordinateur, sans clé. */
-async function verifierScan(page) {
-  await page.goto(new URL("/signes", page.url()).href);
-  await page.waitForLoadState("load");
-  const jpeg = await page.evaluate(() => {
+/** Une page de courrier dessinée, à l'endroit puis à l'envers, en JPEG (base64). */
+function imagesDeScan(page) {
+  return page.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = 1240;
     c.height = 1754;
@@ -93,6 +92,12 @@ async function verifierScan(page) {
     y.drawImage(c, 0, 0);
     return [c, r].map((k) => k.toDataURL("image/jpeg", 0.9).split(",")[1]);
   });
+}
+
+async function verifierScan(page) {
+  await page.goto(new URL("/signes", page.url()).href);
+  await page.waitForLoadState("load");
+  const jpeg = await imagesDeScan(page);
   const debut = Date.now();
   await page.locator(".lucarne input[type=file]").setInputFiles([
     { name: "courrier-scanne.pdf", mimeType: "application/pdf", buffer: pdfScanne(Buffer.from(jpeg[0], "base64")) },
@@ -124,6 +129,35 @@ async function verifierScan(page) {
   console.log(`Scan à l'envers :`, envers?.status, envers?.error ?? "");
   console.log((envers?.texte ?? "").slice(0, 200));
   if (envers?.status !== "ready" || !/modification/i.test(envers.texte)) return "le courrier scanné à l'envers n'a pas été lu";
+  return null;
+}
+
+/** La page OCR : un scan à l'envers, déposé, est lu sur place ; son texte se prépare en Word. */
+async function verifierPageOcr(page) {
+  await page.click('nav.toolbar-main a[href="/ocr"]');
+  await page.waitForSelector("text=OCR : lire le texte", { timeout: 30000 });
+  const jpeg = await imagesDeScan(page);
+  const debut = Date.now();
+  await page.locator(".lucarne input[type=file]").setInputFiles([
+    { name: "ocr-a-l-envers.pdf", mimeType: "application/pdf", buffer: pdfScanne(Buffer.from(jpeg[1], "base64")) },
+  ]);
+  await page.waitForSelector(".ocr-doc textarea, .ocr-doc .pill-red", { timeout: 240000 });
+  const texte = await page.$eval(".ocr-doc textarea", (t) => t.value).catch(() => "");
+  console.log(`\nPage OCR : scan à l'envers lu en ${Math.round((Date.now() - debut) / 1000)} s`);
+  console.log(texte.slice(0, 300));
+  await page.screenshot({ path: path.join(sortie, "verification-ocr.png") }).catch(() => {});
+  if (!/modification/i.test(texte)) return "la page OCR n'a pas lu le scan";
+  // « Enregistrer en Word » : le document est préparé par l'appli (sans ouvrir la boîte d'enregistrement).
+  const word = await page.evaluate(async (texte) => {
+    const r = await fetch("/api/ocr/docx", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nom: "ocr-a-l-envers.pdf", texte }),
+    });
+    return { ok: r.ok, taille: (await r.arrayBuffer()).byteLength };
+  }, texte);
+  console.log("Document Word de la page OCR :", word);
+  if (!word.ok || word.taille < 1000) return "la page OCR n'a pas préparé le document Word";
   return null;
 }
 
@@ -397,6 +431,8 @@ async function verifierModele(page) {
   if (texte.includes("Lucarne des dossiers imputés")) {
     const echec = await verifierScan(page).catch((e) => `lecture du scan : ${e.message}`);
     if (echec) erreurs.push(echec);
+    const ocr = await verifierPageOcr(page).catch((e) => `page OCR : ${e.message}`);
+    if (ocr) erreurs.push(ocr);
     if (process.env.VERIFIER_MODELE === "1") {
       const modele = await verifierModele(page).catch((e) => `modèle : ${e.message}`);
       if (modele) erreurs.push(modele);

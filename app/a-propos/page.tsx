@@ -11,7 +11,7 @@ export default function AProposPage() {
         <img src="/icon.svg" alt="" />
         <div>
           <h1>Rédacteur de Courriers Administratifs</h1>
-          <p className="muted">Le rédacteur, version 0.5.4</p>
+          <p className="muted">Le rédacteur, version 0.5.5</p>
         </div>
       </div>
       <p>
@@ -24,9 +24,10 @@ export default function AProposPage() {
         <li>Lucarne : glissez le dossier imputé par le Directeur.</li>
         <li>Pièces justificatives : ajoutez-les au dossier, cochez P.J. pour les mentionner.</li>
         <li>Rédigez, relisez sur la page A4, puis exportez en Word ou en PDF.</li>
+        <li>OCR : lisez le texte d&apos;un scan, d&apos;un PDF ou d&apos;une photo, puis copiez-le ou enregistrez-le en Word.</li>
       </ol>
       <p className="small muted">
-        Tout se passe sur cet ordinateur, sans Internet : vos fichiers, la lecture des scans, l&apos;analyse et la rédaction.
+        Tout se passe sur cet ordinateur, sans Internet ni clé d&apos;accès : vos fichiers, l&apos;OCR des scans (moteur Tesseract, licence Apache 2.0), l&apos;analyse et la rédaction.
         La rédaction s&apos;appuie sur le modèle de langue Ministral 3 8B (Mistral AI, licence Apache 2.0), téléchargé une seule
         fois depuis les Paramètres, et sur le moteur llama.cpp (licence MIT).
       </p>

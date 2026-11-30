@@ -136,7 +136,16 @@ const ICONE = path.join(__dirname, process.platform === "win32" ? "icon.ico" : "
 function gererTelechargements(url) {
   session.defaultSession.on("will-download", (_event, item, wc) => {
     const export_ = /\/api\/courriers\/[^/]+\/docx/.test(item.getURL());
-    if (export_) {
+    // Le texte lu par l'OCR, enregistré depuis la page OCR (Word ou texte).
+    const texteLu = item.getURL().startsWith(`blob:${url}`);
+    if (texteLu) {
+      const word = /\.docx$/i.test(item.getFilename());
+      item.setSaveDialogOptions({
+        title: word ? "Enregistrer le texte lu en Word" : "Enregistrer le texte lu",
+        defaultPath: path.join(app.getPath("documents"), item.getFilename()),
+        filters: [word ? { name: "Document Word", extensions: ["docx"] } : { name: "Texte", extensions: ["txt"] }],
+      });
+    } else if (export_) {
       // Le projet exporté : on demande où l'enregistrer.
       item.setSaveDialogOptions({
         title: "Enregistrer le document Word",

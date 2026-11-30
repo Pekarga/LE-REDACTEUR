@@ -215,3 +215,20 @@ export async function courrierDocx(c: Courrier, images: { logo: string | null; s
   });
   return Packer.toBuffer(doc);
 }
+
+/** Le texte lu par l'OCR, en document Word : une ligne lue, un paragraphe ; police et taille courantes. */
+export async function texteDocx(titre: string, texte: string): Promise<Buffer> {
+  const lignes = texte.replace(/\r\n?/g, "\n").split("\n");
+  const doc = new Document({
+    creator: "Le rédacteur",
+    title: titre,
+    styles: { default: { document: { run: { font: "Arial", size: 22 } } } },
+    sections: [
+      {
+        properties: { page: { size: PAGE, margin: MARGES } },
+        children: lignes.map((l) => para(l.trimEnd(), { after: 0 })),
+      },
+    ],
+  });
+  return Packer.toBuffer(doc);
+}

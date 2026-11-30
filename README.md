@@ -9,6 +9,7 @@ Le rédacteur prépare vos **courriers de réponse** et vos **notes au Directeur
 - **Éditeur** : modèles à appliquer, options d'édition (en-tête, date, références, pied de page), police, taille, alignement, interligne, aperçu, annuler et rétablir, retouches (« plus court », « ton plus ferme »…).
 - **Relecture** : les tournures qui sonnent « texte généré » sont repérées et signalées dans « Avant signature » (module `lib/relecture.ts`).
 - **Export** en Word (`.docx`) et en PDF, impression directe.
+- **OCR** : la page « OCR » (barre d'outils et menu) lit le texte d'un scan, d'un PDF ou d'une photo, sans Internet. Le texte se corrige sur place, se copie, s'enregistre en Word ou en `.txt`, ou s'ajoute aux modèles signés.
 
 L'espace de signature reste vide : le Directeur signe à la main.
 
@@ -22,7 +23,9 @@ Windows peut afficher « Windows a protégé votre ordinateur », car l'installa
 
 L'application n'a besoin ni de clé ni d'Internet. Elle lit les courriers Word, les PDF et les fichiers texte, reprend la mise en page et les formules de vos modèles et assemble le projet à partir de vos consignes.
 
-Les photos et les PDF scannés sont lus sur l'ordinateur par reconnaissance de caractères (Tesseract, en français). La lecture tourne **en arrière-plan**, un fichier après l'autre, pendant que vous travaillez ; la barre d'état indique la progression. Si l'application est fermée en cours de route, la lecture reprend au démarrage suivant. Une page passée couchée ou à l'envers dans le scanner est relue tournée, et une photo de téléphone est redressée. Un PDF dont le texte est brouillé (polices mal encodées) est lu comme un scan, et les lignes de débris (tampons, signatures) sont retirées. Un texte qui reste illisible n'est pas gardé : le courrier est signalé pour que vous en déposiez une version plus nette. Les scans mal lus par les versions précédentes sont relus automatiquement une fois. Vérifiez l'en-tête dans « Réglages du modèle ».
+Les photos et les PDF scannés sont lus sur l'ordinateur par OCR, reconnaissance de caractères (Tesseract, en français, sans clé ni Internet). La lecture tourne **en arrière-plan**, un fichier après l'autre, pendant que vous travaillez ; la barre d'état indique la progression. Si l'application est fermée en cours de route, la lecture reprend au démarrage suivant. Une page passée couchée ou à l'envers dans le scanner est relue tournée, et une photo de téléphone est redressée. Un PDF dont le texte est brouillé (polices mal encodées) est lu comme un scan, et les lignes de débris (tampons, signatures) sont retirées. Un texte qui reste illisible n'est pas gardé : le courrier est signalé pour que vous en déposiez une version plus nette. Les scans mal lus par les versions précédentes sont relus automatiquement une fois. Vérifiez l'en-tête dans « Réglages du modèle ».
+
+Pour lire un document à la demande, ouvrez **OCR** : déposez un ou plusieurs fichiers (PDF, JPG, PNG), jusqu'à 30 pages chacun. Les pages d'un PDF qui ont déjà un vrai texte sont reprises telles quelles, les autres sont lues en image. Une note indique si la lecture est nette ou à relire. Pendant ce temps, la lecture en arrière-plan attend son tour.
 
 ## Rédaction par le modèle installé sur l'ordinateur
 

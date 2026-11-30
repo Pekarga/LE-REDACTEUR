@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import type { ALire } from "@/lib/types";
-import { lireFichier, ouvrirLecteur, type Lecteur } from "./ocr";
+import { apresLecturesDemandees, lecturesDemandees, lireFichier, ouvrirLecteur, type Lecteur } from "./ocr";
 
 /** À envoyer après un dépôt : le lecteur regarde tout de suite s'il y a des scans à lire. */
 export const SCANS_A_LIRE = "redacteur:scans-a-lire";
@@ -74,7 +74,13 @@ export function useLecteurScans(actif: boolean): string | null {
           const debut = faits;
           for (const [k, item] of items.entries()) {
             if (arret) return;
-            const titre = `Lecture des scans : ${debut + k + 1} sur ${debut + r.total} · « ${court(item.nom)} »`;
+            // L'agent lit un document dans la page OCR : on attend qu'il ait fini.
+            if (lecturesDemandees()) {
+              setMessage("OCR des scans en pause : lecture en cours dans la page OCR");
+              await apresLecturesDemandees();
+              if (arret) return;
+            }
+            const titre = `OCR des scans : ${debut + k + 1} sur ${debut + r.total} · « ${court(item.nom)} »`;
             setMessage(titre);
             let texte = "";
             try {
