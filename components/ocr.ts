@@ -6,6 +6,7 @@
  * Une page scannée couchée ou à l'envers donne une suite de signes : elle est relue tournée.
  */
 import { SEUIL_LISIBLE, noteLisibilite } from "@/lib/lisibilite";
+import { affinerTraits, retirerPoussieres } from "@/lib/nettoyage-image";
 import { texteMisEnPage, type LigneLue } from "@/lib/ocr-texte";
 
 type PdfPage = {
@@ -124,11 +125,14 @@ function tourner(source: HTMLCanvasElement, angle: 90 | 180 | 270): HTMLCanvasEl
 }
 
 /**
- * Prépare une page avant la lecture : les cachets, dates tamponnées et signatures à l'encre bleue ou
- * violette sont effacés (ils se superposent au texte et donnent des signes sans suite). Le texte imprimé,
- * noir ou gris, n'est pas touché ; le rouge et le vert (drapeau, en-tête) non plus.
+ * Prépare une page avant la lecture :
+ * - les cachets, dates tamponnées et signatures à l'encre bleue ou violette sont effacés (ils se superposent
+ *   au texte et donnent des signes sans suite). Le texte imprimé, noir ou gris, n'est pas touché ; le rouge
+ *   et le vert (drapeau, en-tête) non plus ;
+ * - sur une photocopie ou un fax, les points isolés sont effacés et les traits épaissis amincis
+ *   (lib/nettoyage-image.ts). Un scan propre n'est pas modifié.
  */
-function effacerEncreBleue(canvas: HTMLCanvasElement): void {
+function preparerPage(canvas: HTMLCanvasElement): void {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return;
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
@@ -149,6 +153,8 @@ function effacerEncreBleue(canvas: HTMLCanvasElement): void {
     d[i] = d[i + 1] = d[i + 2] = 255;
     change = true;
   }
+  if (retirerPoussieres(d, canvas.width, canvas.height)) change = true;
+  if (affinerTraits(d, canvas.width, canvas.height)) change = true;
   if (change) ctx.putImageData(img, 0, 0);
 }
 
@@ -187,7 +193,7 @@ async function reconnaitre(image: HTMLCanvasElement, lecteur: TessWorker): Promi
  * lecture la plus lisible est gardée.
  */
 async function lirePage(page: HTMLCanvasElement, lecteur: TessWorker): Promise<string> {
-  effacerEncreBleue(page);
+  preparerPage(page);
   let meilleur = await reconnaitre(page, lecteur);
   // Une page blanche ou presque n'a pas besoin d'être retournée.
   if (meilleur.note >= SEUIL_LISIBLE || meilleur.brut.replace(/\s/g, "").length < 30) return meilleur.texte;
