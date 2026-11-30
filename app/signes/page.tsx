@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { DropZone } from "@/components/DropZone";
 import { CloseIcon, LetterIcon, SearchIcon, StarIcon, UploadIcon } from "@/components/Icons";
 import { SCAN_LU } from "@/components/LecteurScans";
+import { Pagination, usePagination } from "@/components/Pagination";
 import { formatDate } from "@/components/time";
 import { envoyerParLots, uploadForm } from "@/components/upload";
 import { GENRES } from "@/lib/style";
@@ -16,7 +17,8 @@ export default function SignesPage() {
   const [signes, setSignes] = useState<SigneSummary[] | null>(null);
   const [total, setTotal] = useState(0);
   const [compteurs, setCompteurs] = useState<SigneCompteurs | null>(null);
-  const [limite, setLimite] = useState(PAGE);
+  const pg = usePagination("modeles");
+  const { parPage, decalage } = pg;
   const [query, setQuery] = useState("");
   const [progress, setProgress] = useState<number | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -25,13 +27,14 @@ export default function SignesPage() {
   const [texte, setTexte] = useState("");
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/signes?limite=${limite}&q=${encodeURIComponent(query)}`);
+    if (!parPage) return;
+    const res = await fetch(`/api/signes?limite=${parPage}&decalage=${decalage}&q=${encodeURIComponent(query)}`);
     if (!res.ok) return;
     const r = (await res.json()) as Reponse;
     setSignes(r.signes);
     setTotal(r.total);
     setCompteurs(r.compteurs);
-  }, [limite, query]);
+  }, [parPage, decalage, query]);
 
   useEffect(() => {
     const t = setTimeout(load, query ? 250 : 0);
@@ -206,12 +209,19 @@ export default function SignesPage() {
               value={query}
               onChange={(e) => {
                 setQuery(e.target.value);
-                setLimite(PAGE);
+                pg.setPage(1);
               }}
               aria-label="Rechercher un modèle"
             />
             {query && (
-              <button className="icon-btn search-close" onClick={() => setQuery("")} aria-label="Effacer la recherche">
+              <button
+                className="icon-btn search-close"
+                onClick={() => {
+                  setQuery("");
+                  pg.setPage(1);
+                }}
+                aria-label="Effacer la recherche"
+              >
                 <CloseIcon size={16} />
               </button>
             )}
@@ -225,6 +235,10 @@ export default function SignesPage() {
             <p>{query ? `Aucun modèle ne contient « ${query} ».` : "Aucun courrier signé pour l'instant."}</p>
           </div>
         ) : (
+          <>
+          {parPage && (
+            <Pagination haut total={total} page={pg.page} parPage={parPage} onPage={pg.setPage} onParPage={pg.changerParPage} />
+          )}
           <ul className="note-list">
             {signes.map((s) => (
               <li key={s.id} className="signe-row">
@@ -269,16 +283,10 @@ export default function SignesPage() {
               </li>
             ))}
           </ul>
-        )}
-        {signes && total > signes.length && (
-          <div className="plus">
-            <span className="small muted">
-              {signes.length} sur {total}
-            </span>
-            <button className="btn btn-sm" onClick={() => setLimite((n) => n + PAGE)}>
-              Afficher plus
-            </button>
-          </div>
+          {parPage && (
+            <Pagination total={total} page={pg.page} parPage={parPage} onPage={pg.setPage} onParPage={pg.changerParPage} />
+          )}
+          </>
         )}
       </section>
     </>

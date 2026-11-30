@@ -408,7 +408,7 @@ export function listSignes(opts: Page & { q?: string; prets?: boolean } = {}): {
   }
   const filtre = opts.prets ? "WHERE status = 'ready'" : "";
   const rows = getDb()
-    .prepare(`SELECT ${COLS_RESUME} FROM signes ${filtre} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT ${COLS_RESUME} FROM signes ${filtre} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
     .all(limite, decalage) as Row[];
   const total = Number((getDb().prepare(`SELECT COUNT(*) AS n FROM signes ${filtre}`).get() as Row).n);
   return { signes: rows.map(toResume), total };
@@ -590,7 +590,7 @@ export function listDossiers(opts: Page & { q?: string } = {}): { dossiers: Doss
     rows = parIds(`${base} WHERE d.id IN (?)`, ids.slice(decalage, decalage + limite));
     total = ids.length;
   } else {
-    rows = getDb().prepare(`${base} ORDER BY d.created_at DESC LIMIT ? OFFSET ?`).all(limite, decalage) as Row[];
+    rows = getDb().prepare(`${base} ORDER BY d.created_at DESC, d.rowid DESC LIMIT ? OFFSET ?`).all(limite, decalage) as Row[];
     total = Number((getDb().prepare("SELECT COUNT(*) AS n FROM dossiers").get() as Row).n);
   }
   const dossiers = rows.map((r) => {
@@ -781,7 +781,7 @@ export function listAllCourriers(query = "", opts: Page = {}): { courriers: (Cou
     rows = parIds(`${base} WHERE c.id IN (?)`, ids.slice(decalage, decalage + limite));
     total = ids.length;
   } else {
-    rows = getDb().prepare(`${base} ORDER BY c.updated_at DESC LIMIT ? OFFSET ?`).all(limite, decalage) as Row[];
+    rows = getDb().prepare(`${base} ORDER BY c.updated_at DESC, c.rowid DESC LIMIT ? OFFSET ?`).all(limite, decalage) as Row[];
     total = Number((getDb().prepare("SELECT COUNT(*) AS n FROM courriers").get() as Row).n);
   }
   return { courriers: rows.map((r) => ({ ...toCourrier(r), dossierTitre: str(r.dossier_titre) })), total };

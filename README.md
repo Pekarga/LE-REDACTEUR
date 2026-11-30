@@ -44,7 +44,7 @@ Pour des projets vraiment rédigés (et des retouches libres : « citer l'articl
 
 - Dépôt de centaines de fichiers, ou d'un dossier entier glissé dans la zone de dépôt : l'envoi se fait par lots de 20 fichiers, puis les courriers sont lus deux à la fois en file d'attente.
 - Recherche plein texte (SQLite FTS5, sans tenir compte des accents) dans les modèles, les dossiers, le texte de leurs pièces et les projets rédigés.
-- Listes affichées par pages de 50 (« Afficher plus »).
+- Listes (modèles, dossiers, courriers, recherche) découpées en pages numérotées, en haut et en bas de la liste : « 51 à 100 sur 1 040 », page précédente ou suivante, numéro de page à cliquer ou à saisir, et 50, 100, 200 ou 500 éléments par page. Le choix est gardé pour chaque liste d'un démarrage à l'autre.
 - Sauvegarde automatique de la base une fois par jour dans `sauvegardes/` (les dix dernières sont gardées), et bouton « Sauvegarder maintenant » dans les Paramètres.
 - Essai : 1 040 fichiers (1 000 courriers texte et 40 scans) déposés d'un coup ; les courriers texte sont lus en quelques secondes, les 40 scans en 75 secondes en arrière-plan, et une recherche répond en moins de 10 ms.
 

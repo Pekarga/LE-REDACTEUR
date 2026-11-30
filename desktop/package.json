@@ -1,7 +1,7 @@
 {
   "name": "le-redacteur-desktop",
   "productName": "Le rédacteur",
-  "version": "0.5.6",
+  "version": "0.5.7",
   "description": "Le rédacteur : rédige vos courriers administratifs et vos notes au Directeur dans le style de vos courriers signés.",
   "author": "Le rédacteur",
   "private": true,

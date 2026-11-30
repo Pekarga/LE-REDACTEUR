@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DropZone } from "@/components/DropZone";
 import { BulbIcon, CloseIcon, FolderIcon, PenIcon, SearchIcon, StarIcon, UploadIcon } from "@/components/Icons";
+import { Pagination, usePagination } from "@/components/Pagination";
 import { formatDate } from "@/components/time";
 import { envoyerParLots, uploadForm } from "@/components/upload";
 import type { DossierSummary, SigneCompteurs } from "@/lib/types";
@@ -21,13 +22,12 @@ function Etat({ d }: { d: DossierSummary }) {
   return <span className="pill">À rédiger</span>;
 }
 
-const PAGE = 50;
-
 export default function DossiersPage() {
   const router = useRouter();
   const [dossiers, setDossiers] = useState<DossierSummary[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [limite, setLimite] = useState(PAGE);
+  const pg = usePagination("dossiers");
+  const { parPage, decalage } = pg;
   const [compteurs, setCompteurs] = useState<SigneCompteurs | null>(null);
   const [modeleInstalle, setModeleInstalle] = useState<boolean | null>(null);
   const [query, setQuery] = useState("");
@@ -38,7 +38,8 @@ export default function DossiersPage() {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
-      const res = await fetch(`/api/dossiers?q=${encodeURIComponent(query)}&limite=${limite}`);
+      if (!parPage) return;
+      const res = await fetch(`/api/dossiers?q=${encodeURIComponent(query)}&limite=${parPage}&decalage=${decalage}`);
       if (!res.ok || cancelled) return;
       const data = (await res.json()) as { dossiers: DossierSummary[]; total: number };
       setDossiers(data.dossiers);
@@ -51,7 +52,7 @@ export default function DossiersPage() {
       clearTimeout(debounce);
       clearTimeout(timer);
     };
-  }, [query, limite]);
+  }, [query, parPage, decalage]);
 
   useEffect(() => {
     fetch("/api/signes?limite=1")
@@ -148,11 +149,21 @@ export default function DossiersPage() {
               className="input"
               placeholder="Rechercher un dossier, un nom, un objet…"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                pg.setPage(1);
+              }}
               aria-label="Rechercher"
             />
             {query && (
-              <button className="icon-btn search-close" onClick={() => setQuery("")} aria-label="Effacer la recherche">
+              <button
+                className="icon-btn search-close"
+                onClick={() => {
+                  setQuery("");
+                  pg.setPage(1);
+                }}
+                aria-label="Effacer la recherche"
+              >
                 <CloseIcon size={16} />
               </button>
             )}
@@ -168,6 +179,10 @@ export default function DossiersPage() {
               )}
             </div>
           ) : (
+            <>
+            {parPage && (
+              <Pagination haut total={total} page={pg.page} parPage={parPage} onPage={pg.setPage} onParPage={pg.changerParPage} />
+            )}
             <ul className="note-list">
               {dossiers.map((d) => (
                 <li key={d.id}>
@@ -193,16 +208,10 @@ export default function DossiersPage() {
                 </li>
               ))}
             </ul>
-          )}
-          {dossiers && total > dossiers.length && (
-            <div className="plus">
-              <span className="small muted">
-                {dossiers.length} sur {total}
-              </span>
-              <button className="btn btn-sm" onClick={() => setLimite((n) => n + PAGE)}>
-                Afficher plus
-              </button>
-            </div>
+            {parPage && (
+              <Pagination total={total} page={pg.page} parPage={parPage} onPage={pg.setPage} onParPage={pg.changerParPage} />
+            )}
+            </>
           )}
         </section>
       </div>

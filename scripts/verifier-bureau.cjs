@@ -191,6 +191,19 @@ async function verifierVolume(page) {
   console.log(`\nVolume : ${c.total} courriers, ${c.prets} prêts en ${duree} s ; recherche « virement korhogo » : ${r} résultats en ${Date.now() - t} ms`);
   if (c.prets < attendus) return "les 300 courriers n'ont pas tous été lus";
   if (r !== 43) return `la recherche donne ${r} résultats au lieu de 43`;
+  // Pagination de la liste : numéro de page, page suivante, 100 par page.
+  await page.reload();
+  await page.waitForSelector(".pagination-haut", { timeout: 30000 });
+  const lignes = () => page.locator(".signe-row").count();
+  const compte = async () => (await page.locator(".pagination-haut .pagination-compte").innerText()).replace(/\s/g, " ");
+  console.log(`Pagination : ${await compte()} ; ${await lignes()} lignes`);
+  if (!/^1 à 50 sur /.test(await compte()) || (await lignes()) !== 50) return "la liste des modèles n'est pas découpée en pages de 50";
+  await page.locator(".pagination-bas").getByRole("button", { name: "Page 2" }).click();
+  await page.waitForFunction(() => /^51 à 100 /.test(document.querySelector(".pagination-haut .pagination-compte")?.textContent.replace(/\s/g, " ") ?? ""));
+  await page.locator(".pagination-haut select").selectOption("100");
+  await page.waitForFunction(() => document.querySelectorAll(".signe-row").length === 100, null, { timeout: 30000 });
+  console.log(`Pagination à 100 par page : ${await compte()}`);
+  await page.locator(".pagination-haut select").selectOption("50");
   return null;
 }
 

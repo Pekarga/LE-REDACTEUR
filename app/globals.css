@@ -470,7 +470,18 @@ select.input { appearance: auto; }
 .apropos-head { display: flex; align-items: center; gap: 18px; }
 .apropos-head img { width: 88px; height: 88px; flex: none; }
 .apropos-head h1 { margin: 0; }
-.plus { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
+/* Pagination des listes : numéros de pages, page saisie, nombre d'éléments par page. */
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.pagination-bas { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.pagination-haut { margin: 4px 0 8px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.pagination-pages { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pagination-pages .page-num { min-width: 36px; padding-left: 8px; padding-right: 8px; }
+.pagination-pages .page-num.active, .pagination-pages .page-num.active:hover { background: var(--orange-grad); border-color: #e77400; color: #fff; cursor: default; }
+.pagination-ellipse { padding: 0 4px; color: var(--ink-3); }
+.pagination-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--ink-2); }
+.pagination-options label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pagination-options .input { width: auto; height: 32px; padding: 3px 8px; }
+.pagination-options .page-input { width: 58px; text-align: center; }
 .armoiries-apercu { display: block; max-width: 120px; max-height: 120px; object-fit: contain; margin: 6px 0 10px; }
 .chiffres { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; font-size: 0.92rem; }
 .chemin { font-size: 0.78rem; word-break: break-all; }
