@@ -1,4 +1,4 @@
-import { relireTextesIllisibles, remettreScansEnLecture, travauxInterrompus } from "./db";
+import { relireModelesScannes, relireTextesIllisibles, remettreScansEnLecture, travauxInterrompus } from "./db";
 import { lancerCourrier, lancerDossier, lancerSigne } from "./process";
 import { sauvegardeAuto } from "./sauvegarde";
 
@@ -19,6 +19,8 @@ export function demarrer(): void {
       if (relus.signes || relus.pieces) {
         console.log(`[démarrage] textes illisibles remis en lecture : ${relus.signes} courrier(s) signé(s), ${relus.pieces} pièce(s)`);
       }
+      const modeles = relireModelesScannes();
+      if (modeles) console.log(`[démarrage] ${modeles} modèle(s) scanné(s) relu(s) avec la nouvelle lecture`);
       const t = travauxInterrompus();
       for (const id of t.dossiers) lancerDossier(id);
       for (const c of t.courriers) lancerCourrier(c.id, c.dossierId);

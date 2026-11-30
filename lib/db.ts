@@ -916,6 +916,26 @@ export function relireTextesIllisibles(): { signes: number; pieces: number } {
   return { signes, pieces };
 }
 
+/**
+ * Modèles scannés lus avant la version 0.5.6 : leur texte avait les deux colonnes de l'en-tête mélangées et
+ * les signes de la bande du papier officiel, si bien que la ville, le destinataire ou l'objet restaient vides.
+ * Ils sont relus une seule fois avec la nouvelle lecture, qui garde la mise en page.
+ */
+export function relireModelesScannes(): number {
+  if (getSetting("relecture_ocr_056") === "1") return 0;
+  const d = getDb();
+  let n = 0;
+  for (const r of d.prepare("SELECT id, chemin FROM signes WHERE status IN ('ready', 'error') AND chemin IS NOT NULL").all() as Row[]) {
+    const ocr = `${String(r.chemin)}.ocr.txt`;
+    if (!fs.existsSync(ocr)) continue;
+    fs.rmSync(ocr, { force: true });
+    d.prepare("UPDATE signes SET status = 'a_lire', error = NULL, texte = '' WHERE id = ?").run(String(r.id));
+    n++;
+  }
+  setSetting("relecture_ocr_056", "1");
+  return n;
+}
+
 export function statistiques(): { signes: number; dossiers: number; pieces: number; courriers: number } {
   const n = (t: string) => Number((getDb().prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as Row).n);
   return { signes: n("signes"), dossiers: n("dossiers"), pieces: n("pieces"), courriers: n("courriers") };

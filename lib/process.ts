@@ -110,7 +110,7 @@ export async function processSigne(id: string): Promise<void> {
         .filter(Boolean)
         .join(" ");
     }
-    updateSigne(id, { ...lu, pied, texte, status: "ready", error: null, demo: true });
+    updateSigne(id, { ...lu, pied: pied || lu.pied, texte, status: "ready", error: null, demo: true });
   } catch (err) {
     console.error("[processSigne]", err);
     updateSigne(id, { status: "error", error: message(err) });

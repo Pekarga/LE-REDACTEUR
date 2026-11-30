@@ -6,6 +6,7 @@
  * Une page scannée couchée ou à l'envers donne une suite de signes : elle est relue tournée.
  */
 import { SEUIL_LISIBLE, noteLisibilite } from "@/lib/lisibilite";
+import { texteMisEnPage, type LigneLue } from "@/lib/ocr-texte";
 
 type PdfPage = {
   getViewport: (o: { scale: number }) => { width: number; height: number };
@@ -19,10 +20,18 @@ type PdfDoc = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
 type PdfTache = { promise: Promise<PdfDoc>; destroy?: () => Promise<void> };
 type PdfJs = {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (o: { data: Uint8Array }) => PdfTache;
+  getDocument: (o: { data: Uint8Array } & Record<string, unknown>) => PdfTache;
+};
+type TessBoite = { x0: number; y0: number; x1: number; y1: number };
+type TessBloc = {
+  paragraphs?: { lines?: { words?: { text: string; confidence: number; bbox: TessBoite }[] }[] }[];
 };
 type TessWorker = {
-  recognize: (image: HTMLCanvasElement | Blob) => Promise<{ data: { text: string } }>;
+  recognize: (
+    image: HTMLCanvasElement | Blob,
+    options?: Record<string, unknown>,
+    output?: Record<string, boolean>,
+  ) => Promise<{ data: { text: string; blocks?: TessBloc[] | null } }>;
   terminate: () => Promise<void>;
 };
 type Tess = { createWorker: (lang: string, oem: number, options: Record<string, unknown>) => Promise<TessWorker> };
@@ -115,27 +124,81 @@ function tourner(source: HTMLCanvasElement, angle: 90 | 180 | 270): HTMLCanvasEl
 }
 
 /**
+ * Prépare une page avant la lecture : les cachets, dates tamponnées et signatures à l'encre bleue ou
+ * violette sont effacés (ils se superposent au texte et donnent des signes sans suite). Le texte imprimé,
+ * noir ou gris, n'est pas touché ; le rouge et le vert (drapeau, en-tête) non plus.
+ */
+function effacerEncreBleue(canvas: HTMLCanvasElement): void {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) return;
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const d = img.data;
+  let change = false;
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const max = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const min = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const chroma = max - min;
+    // Bleu (le bleu domine, sans être le bleu marine très sombre d'un texte imprimé) ou violet (rouge et
+    // bleu forts, vert faible).
+    const bleu = chroma >= 45 && max === b && b >= 110;
+    const violet = chroma >= 45 && r > g + 30 && b > g + 30 && b >= r - 40;
+    if (!bleu && !violet) continue;
+    d[i] = d[i + 1] = d[i + 2] = 255;
+    change = true;
+  }
+  if (change) ctx.putImageData(img, 0, 0);
+}
+
+function lignesDe(blocs: TessBloc[] | null | undefined): LigneLue[] {
+  const lignes: LigneLue[] = [];
+  let paragraphe = 0;
+  for (const b of blocs ?? []) {
+    for (const p of b.paragraphs ?? []) {
+      paragraphe++;
+      for (const l of p.lines ?? []) {
+        lignes.push({
+          paragraphe,
+          mots: (l.words ?? []).map((w) => ({ texte: w.text, confiance: w.confidence, boite: w.bbox })),
+        });
+      }
+    }
+  }
+  return lignes;
+}
+
+/**
+ * Le texte d'une image, remis en forme d'après la position des mots (colonnes, marges, paragraphes), et
+ * sa note de lisibilité. La note est prise sur le texte brut : le tri des mots douteux rendrait presque
+ * lisible la lecture d'une page tournée, et le bon sens de lecture ne serait plus reconnu.
+ */
+async function reconnaitre(image: HTMLCanvasElement, lecteur: TessWorker): Promise<{ texte: string; note: number; brut: string }> {
+  const { data } = await lecteur.recognize(image, {}, { text: true, blocks: true });
+  const lignes = lignesDe(data.blocks);
+  const texte = lignes.length ? texteMisEnPage(lignes, image.width, image.height) : data.text;
+  return { texte, note: noteLisibilite(data.text), brut: data.text };
+}
+
+/**
  * Lit une page. Si le texte obtenu n'est qu'une suite de signes (page couchée ou à l'envers dans le
  * scanner), la page est relue tournée d'un quart de tour, dans l'autre sens, puis retournée, et la
  * lecture la plus lisible est gardée.
  */
 async function lirePage(page: HTMLCanvasElement, lecteur: TessWorker): Promise<string> {
-  let meilleur = (await lecteur.recognize(page)).data.text;
-  let note = noteLisibilite(meilleur);
+  effacerEncreBleue(page);
+  let meilleur = await reconnaitre(page, lecteur);
   // Une page blanche ou presque n'a pas besoin d'être retournée.
-  if (note >= SEUIL_LISIBLE || meilleur.replace(/\s/g, "").length < 30) return meilleur;
+  if (meilleur.note >= SEUIL_LISIBLE || meilleur.brut.replace(/\s/g, "").length < 30) return meilleur.texte;
   for (const angle of [90, 270, 180] as const) {
     const tournee = tourner(page, angle);
-    const texte = (await lecteur.recognize(tournee)).data.text;
+    const lu = await reconnaitre(tournee, lecteur);
     tournee.width = tournee.height = 0;
-    const n = noteLisibilite(texte);
-    if (n > note) {
-      meilleur = texte;
-      note = n;
-    }
-    if (note >= SEUIL_LISIBLE) break;
+    if (lu.note > meilleur.note) meilleur = lu;
+    if (meilleur.note >= SEUIL_LISIBLE) break;
   }
-  return meilleur;
+  return meilleur.texte;
 }
 
 function nettoyer(texte: string): string {
@@ -185,7 +248,16 @@ export async function lireDocument(
     }
   }
   const lib = await pdfjs();
-  const tache = lib.getDocument({ data: new Uint8Array(await fichier.arrayBuffer()) });
+  const tache = lib.getDocument({
+    data: new Uint8Array(await fichier.arrayBuffer()),
+    // Décodeurs des images en noir et blanc (CCITT, JBIG2) et JPEG 2000 : sans eux, la page scannée
+    // par un photocopieur s'affiche blanche et rien n'est lu.
+    wasmUrl: url("/ocr/wasm/"),
+    iccUrl: url("/ocr/iccs/"),
+    cMapUrl: url("/ocr/cmaps/"),
+    cMapPacked: true,
+    standardFontDataUrl: url("/ocr/standard_fonts/"),
+  });
   try {
     const doc = await tache.promise;
     const n = Math.min(doc.numPages, pagesMax);

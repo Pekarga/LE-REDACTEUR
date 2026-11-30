@@ -146,6 +146,7 @@ export function decouperCourrier(text: string) {
   let politesse = "";
   const signature: string[] = [];
   const ampliation: string[] = [];
+  const pied: string[] = [];
   if (politesseIdx >= 0) {
     let k = politesseIdx;
     const pol: string[] = [];
@@ -159,10 +160,20 @@ export function decouperCourrier(text: string) {
     }
     politesse = pol.join(" ");
     let inAmpliation = false;
+    let inPied = false;
     for (k = k + 1; k < trimmed.length; k++) {
       const l = trimmed[k];
       if (!l) continue;
       if (l === first) break;
+      // Un trait après la formule de politesse : ce qui suit est le pied de page (texte lu sur un scan).
+      if (SEPARATEUR_RE.test(l)) {
+        inPied = true;
+        continue;
+      }
+      if (inPied) {
+        if (pied.length < 4) pied.push(l);
+        continue;
+      }
       const amp = l.match(AMPLIATION_RE);
       if (amp) {
         inAmpliation = true;
@@ -190,6 +201,7 @@ export function decouperCourrier(text: string) {
     politesse,
     signature: signature.join("\n"),
     ampliation: ampliation.join("\n"),
+    pied: pied.join("\n"),
   };
 }
 
@@ -263,6 +275,7 @@ export function analyserSigneDemo(text: string) {
     politesse: b.politesse,
     signature: b.signature,
     ampliation: b.ampliation,
+    pied: b.pied,
     style,
   };
 }

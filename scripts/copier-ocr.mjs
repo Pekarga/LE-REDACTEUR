@@ -24,6 +24,11 @@ const copies = [
   [path.join(fra, "4.0.0_best_int", "fra.traineddata.gz"), path.join("lang", "fra.traineddata.gz")],
   [path.join(pdfjs, "build", "pdf.min.mjs"), "pdf.min.mjs"],
   [path.join(pdfjs, "build", "pdf.worker.min.mjs"), "pdf.worker.min.mjs"],
+  // Décodeurs des scans en noir et blanc (CCITT, JBIG2 : photocopieurs, scanners de bureau) et JPEG 2000,
+  // profils de couleur, tables de caractères et polices standard : sans eux, ces pages s'affichent blanches.
+  ...["wasm", "iccs", "cmaps", "standard_fonts"].flatMap((d) =>
+    fs.readdirSync(path.join(pdfjs, d)).map((f) => [path.join(pdfjs, d, f), path.join(d, f)]),
+  ),
 ];
 
 fs.rmSync(out, { recursive: true, force: true });
