@@ -1,13 +1,13 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { MISE_EN_FORME_DEFAUT, ligneDate } from "@/lib/style";
-import type { Genre, MiseEnForme } from "@/lib/types";
+import type { GenreModele, MiseEnForme } from "@/lib/types";
 
 /** Largeur d'une page A4 à l'écran (210 mm à 96 points par pouce). */
 const A4_PX = (210 / 25.4) * 96;
 
 export type LetterFields = {
-  genre: Genre;
+  genre: GenreModele;
   entete: string;
   enteteDroite: string;
   refs: string;
@@ -42,6 +42,9 @@ export function LetterSheet(props: {
   const f = props.forme ?? MISE_EN_FORME_DEFAUT;
   const readOnly = !props.onChange;
   const note = v.genre === "note";
+  // Un acte (ordre de mission, décision…) : un titre et un corps, sans destinataire, objet séparé ni formule
+  // d'appel ; la ville et la date (« Fait à Abidjan, le ») viennent au-dessus de la signature.
+  const acte = v.genre === "acte";
   const dateInput = useRef<HTMLInputElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(1);
@@ -72,6 +75,43 @@ export function LetterSheet(props: {
     // eslint-disable-next-line @next/next/no-img-element
     <img className="sheet-logo" src={props.logoUrl} alt="Logo" />
   ) : null;
+
+  const dateBloc = (
+    <div className={`sheet-date ${acte ? "sheet-fait-a" : ""}`}>
+      {acte && <span>Fait à</span>}
+      <input
+        className="sheet-inline sheet-lieu"
+        value={v.lieu}
+        placeholder="Ville"
+        readOnly={readOnly}
+        aria-label="Ville"
+        onChange={(e) => props.onChange?.("lieu", e.target.value)}
+      />
+      <button
+        type="button"
+        className="sheet-datebtn"
+        disabled={readOnly}
+        onClick={() => dateInput.current?.showPicker?.()}
+        title="Choisir la date"
+      >
+        {ligneDate("x", v.date).replace(/^x/, "")}
+      </button>
+      {!readOnly && v.date && (
+        <button type="button" className="sheet-dateclear no-print" onClick={() => props.onChange?.("date", "")} title="Laisser la date en blanc">
+          ×
+        </button>
+      )}
+      <input
+        ref={dateInput}
+        type="date"
+        className="sheet-dateinput"
+        value={v.date}
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(e) => props.onChange?.("date", e.target.value)}
+      />
+    </div>
+  );
 
   return (
     <div className={`sheet-wrap ${props.zoom ? "sheet-thumb" : ""}`} ref={wrap}>
@@ -117,52 +157,22 @@ export function LetterSheet(props: {
             )}
           </div>
           <div className="sheet-right">
-            <div className="sheet-date">
-              <input
-                className="sheet-inline sheet-lieu"
-                value={v.lieu}
-                placeholder="Ville"
-                readOnly={readOnly}
-                aria-label="Ville"
-                onChange={(e) => props.onChange?.("lieu", e.target.value)}
-              />
-              <button
-                type="button"
-                className="sheet-datebtn"
-                disabled={readOnly}
-                onClick={() => dateInput.current?.showPicker?.()}
-                title="Choisir la date"
-              >
-                {ligneDate("x", v.date).replace(/^x/, "")}
-              </button>
-              {!readOnly && v.date && (
-                <button type="button" className="sheet-dateclear no-print" onClick={() => props.onChange?.("date", "")} title="Laisser la date en blanc">
-                  ×
-                </button>
-              )}
-              <input
-                ref={dateInput}
-                type="date"
-                className="sheet-dateinput"
-                value={v.date}
-                tabIndex={-1}
-                aria-hidden="true"
-                onChange={(e) => props.onChange?.("date", e.target.value)}
-              />
-            </div>
-            {!note && field("destinataire", "A\nDestinataire : qualité, organisme\n\nV I L L E", "sheet-dest")}
+            {!acte && dateBloc}
+            {!note && !acte && field("destinataire", "A\nDestinataire : qualité, organisme\n\nV I L L E", "sheet-dest")}
           </div>
         </div>
 
         {note && field("destinataire", "NOTE A\nMONSIEUR LE DIRECTEUR…", "sheet-note-dest")}
 
-        <div className="sheet-objet">
-          <strong>
-            <u>Objet</u> :
-          </strong>
-          {field("objet", "objet du document")}
-        </div>
-        {(v.pj || !readOnly) && (
+        {!acte && (
+          <div className="sheet-objet">
+            <strong>
+              <u>Objet</u> :
+            </strong>
+            {field("objet", "objet du document")}
+          </div>
+        )}
+        {!acte && (v.pj || !readOnly) && (
           <div className={`sheet-objet sheet-pj ${v.pj ? "" : "print-hide"}`}>
             <strong>
               <u>P.J.</u> :
@@ -171,9 +181,10 @@ export function LetterSheet(props: {
           </div>
         )}
 
-        {!note && field("appel", "Formule d'appel", "sheet-appel")}
-        {field("corps", "Corps du document (une ligne vide entre deux paragraphes)", "sheet-corps")}
-        {field("politesse", note ? "Formule finale" : "Formule de politesse", "sheet-corps")}
+        {!note && !acte && field("appel", "Formule d'appel", "sheet-appel")}
+        {field("corps", "Corps du document (une ligne vide entre deux paragraphes)", acte ? "sheet-corps sheet-acte" : "sheet-corps")}
+        {(!acte || v.politesse) && field("politesse", note ? "Formule finale" : "Formule de politesse", "sheet-corps")}
+        {acte && dateBloc}
 
         <div className="sheet-sign">
           {field("signature", "Signature (vide si manuscrite)")}

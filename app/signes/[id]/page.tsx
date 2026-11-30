@@ -6,8 +6,9 @@ import { BackIcon, OpenIcon, RefreshIcon, StarIcon, TrashIcon } from "@/componen
 import { LetterSheet } from "@/components/LetterSheet";
 import { SCAN_LU, signalerScans } from "@/components/LecteurScans";
 import { toPng, uploadForm } from "@/components/upload";
-import { GENRES } from "@/lib/style";
-import type { Genre, Signe } from "@/lib/types";
+import { decouperCourrier } from "@/lib/demo";
+import { GENRES_MODELE } from "@/lib/style";
+import type { Genre, GenreModele, Signe } from "@/lib/types";
 
 type Champ = "type" | "objet" | "entete" | "enteteDroite" | "refs" | "lieu" | "destinataire" | "appel" | "politesse" | "signature" | "ampliation" | "pied" | "police" | "style";
 
@@ -133,6 +134,8 @@ export default function SignePage() {
 
   const logoUrl = signe.hasLogo ? `/api/signes/${id}/image?kind=logo&v=${version}` : null;
   const signatureUrl = signe.hasSignatureImg ? `/api/signes/${id}/image?kind=signature&v=${version}` : null;
+  // Le corps du courrier d'origine, tel qu'il a été découpé (un acte garde ses lignes de formulaire).
+  const corpsLu = signe.texte ? decouperCourrier(signe.texte).corps.join("\n\n") : "";
 
   return (
     <div className="editor">
@@ -148,7 +151,7 @@ export default function SignePage() {
         <a className="btn btn-sm" href={`/api/signes/${id}/fichier`} target="_blank" rel="noreferrer">
           <OpenIcon size={15} /> Original
         </a>
-        {signe.status === "ready" && (
+        {signe.status === "ready" && signe.genre !== "acte" && (
           <button
             className={`btn btn-sm ${signe.defaut ? "btn-on" : ""}`}
             onClick={() => action({ defaut: true })}
@@ -219,8 +222,9 @@ export default function SignePage() {
           {onglet === "apercu" && (
             <>
               <p className="small muted">
-                Voici la mise en page que Le rédacteur reprendra pour les nouveaux projets. Le corps est un rappel du courrier
-                d&apos;origine.
+                {signe.genre === "acte"
+                  ? "Voici l'acte tel qu'il a été lu : en-tête, titre, corps et « Fait à … le ». Corrigez au besoin dans « Réglages du modèle »."
+                  : "Voici la mise en page que Le rédacteur reprendra pour les nouveaux projets. Le corps est celui du courrier d'origine."}
               </p>
               <LetterSheet
                 value={{
@@ -235,7 +239,7 @@ export default function SignePage() {
                   objet: signe.objet,
                   pj: "",
                   appel: signe.appel,
-                  corps: "[…]",
+                  corps: corpsLu || "[…]",
                   politesse: signe.politesse,
                   signature: signe.signature,
                   ampliation: signe.ampliation,
@@ -253,9 +257,9 @@ export default function SignePage() {
               <div className="form-row">
                 <span className="field-label">Genre</span>
                 <div className="segmented">
-                  {(Object.keys(GENRES) as Genre[]).map((g) => (
+                  {(Object.keys(GENRES_MODELE) as GenreModele[]).map((g) => (
                     <button key={g} className={signe.genre === g ? "on" : ""} onClick={() => change({ genre: g })}>
-                      {GENRES[g]}
+                      {GENRES_MODELE[g]}
                     </button>
                   ))}
                 </div>

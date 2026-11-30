@@ -373,6 +373,9 @@ label.form-row, .form-grid .form-row { flex-direction: column; gap: 4px; }
 .sheet-objet + .sheet-objet { margin-top: 2mm; }
 .sheet-appel { font-weight: 700; margin-top: 9mm; }
 .sheet-corps { text-align: var(--align, justify); margin-top: 4mm; }
+/* Acte (ordre de mission, décision…) : lignes de formulaire gardées telles quelles, titre centré ; « Fait à …, le » au-dessus de la signature. */
+.sheet-acte { text-align: left; }
+.sheet-fait-a { justify-content: flex-end; margin: 8mm 0 0 50%; gap: 0.35em; }
 .sheet-sign { margin: 10mm 0 0 50%; min-height: 28mm; text-align: center; font-weight: 700; display: flex; flex-direction: column; align-items: center; }
 .sheet-sign .sheet-field { text-align: center; }
 .sheet-sigimg { max-width: 60mm; max-height: 28mm; object-fit: contain; }

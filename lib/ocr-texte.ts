@@ -68,9 +68,68 @@ function segment(mots: MotLu[], ligne: number): Segment {
   };
 }
 
+/**
+ * Mots des en-têtes administratifs, sans accents. Sert à séparer les mots en capitales que l'OCR colle
+ * entre eux (« DESFINANCES ETDUBUDGET » → « DES FINANCES ET DU BUDGET ») : un mot collé n'est coupé que
+ * s'il se décompose entièrement en mots de cette liste.
+ */
+const MOTS_ENTETE = new Set(
+  `D' L' AU AUX DE DES DU EN ET LA LE LES SUR POUR PAR CHEZ AUPRES SOUS
+  MINISTERE MINISTRE MINISTRES PREMIER PRESIDENCE PRESIDENT REPUBLIQUE COTE IVOIRE UNION DISCIPLINE TRAVAIL
+  ECONOMIE FINANCES FINANCE BUDGET PORTEFEUILLE ETAT PLAN DEVELOPPEMENT TRESOR PUBLIC PUBLIQUE PUBLICS
+  PUBLIQUES COMPTABILITE DIRECTION DIRECTIONS DIRECTEUR DIRECTRICE GENERALE GENERAL GENERAUX GENERALES
+  CENTRALE CENTRAL REGIONALE REGIONAL DEPARTEMENTALE CONTROLE CONTROLEUR CONTROLEURS BUDGETAIRE BUDGETAIRES
+  FINANCIER FINANCIERE FINANCIERS FINANCIERES FINANCEMENT AFFAIRES ADMINISTRATIVES ADMINISTRATIF ADMINISTRATION
+  RESSOURCES HUMAINES MOYENS MARCHES SERVICE SERVICES SOUS-DIRECTION CABINET SECRETARIAT SECRETAIRE CHARGE
+  CHARGEE MISSION MISSIONS ORDRE NOTE DECISION ARRETE ATTESTATION CERTIFICAT AUTORISATION CIRCULAIRE
+  COMMUNIQUE CONVOCATION BORDEREAU ENVOI TRANSMISSION CHEF CELLULE BUREAU AGENCE OFFICE FONDS CAISSE
+  NATIONALE NATIONAL INSPECTION INSPECTEUR VERIFICATION AUDIT DEPENSES DEPENSE RECETTES SOLDE PERSONNEL
+  ETUDES PREVISIONS PROGRAMMATION PROGRAMME PROGRAMMES SUIVI EVALUATION SYNTHESE COORDINATION
+  ETABLISSEMENTS ETABLISSEMENT EPN COLLECTIVITES TERRITORIALES DECENTRALISEES SECTEUR PARAPUBLIC
+  INFORMATIQUE SYSTEMES INFORMATION ARCHIVES DOCUMENTATION JURIDIQUES CONTENTIEUX COURRIER COURRIERS
+  ABIDJAN PLATEAU YAMOUSSOUKRO`.split(/\s+/),
+);
+
+/** Lettres sans accents, même longueur (« MINISTÈRE » → « MINISTERE »). */
+const sansAccents = (t: string) => [...t].map((c) => c.normalize("NFD")[0]).join("");
+
+/** Coupe un mot en capitales collé, s'il se décompose entièrement en mots d'en-tête ; sinon le rend tel quel. */
+function decoller(mot: string): string {
+  const cle = sansAccents(mot).replace(/’/g, "'");
+  if (cle.length < 6 || MOTS_ENTETE.has(cle)) return mot;
+  // Découpe en un minimum de mots connus (programmation dynamique).
+  const n = cle.length;
+  const meilleur: number[] = new Array(n + 1).fill(Infinity);
+  const coupe: number[] = new Array(n + 1).fill(-1);
+  meilleur[0] = 0;
+  for (let i = 1; i <= n; i++) {
+    for (let j = Math.max(0, i - 20); j < i; j++) {
+      if (meilleur[j] + 1 < meilleur[i] && MOTS_ENTETE.has(cle.slice(j, i))) {
+        meilleur[i] = meilleur[j] + 1;
+        coupe[i] = j;
+      }
+    }
+  }
+  if (!Number.isFinite(meilleur[n]) || meilleur[n] < 2) return mot;
+  const morceaux: string[] = [];
+  for (let i = n; i > 0; i = coupe[i]) morceaux.unshift(mot.slice(coupe[i], i));
+  // Pas d'espace après une apostrophe : « COTE D'IVOIRE ».
+  return morceaux.reduce((t, m) => (t === "" ? m : /['’]$/.test(t) ? t + m : `${t} ${m}`), "");
+}
+
+/**
+ * Sépare les mots collés d'une ligne en capitales (en-tête, titre) : « MINISTEREDEL'ECONOMIE » →
+ * « MINISTERE DE L'ECONOMIE ». Une ligne en minuscules n'est pas touchée.
+ */
+export function separerMotsColles(ligne: string): string {
+  const lettres = ligne.match(/\p{L}/gu) ?? [];
+  if (lettres.length < 6 || lettres.filter((c) => c !== c.toUpperCase()).length > 0.25 * lettres.length) return ligne;
+  return ligne.replace(/[\p{Lu}'’]{6,}/gu, (m) => (/^\p{Lu}/u.test(m) ? decoller(m) : m));
+}
+
 /** Corrections d'usage sur une ligne lue. */
 function corriger(ligne: string): string {
-  return (
+  return separerMotsColles(
     ligne
       // « N°_____/MFB/DGBF » : la barre après les blancs à remplir est souvent lue « I ».
       .replace(/(_{2,}|°)\s*I(?=[A-Z]{2,}\/)/g, "$1/")
@@ -79,7 +138,7 @@ function corriger(ligne: string): string {
       // « Abidjan,le » : l'espace après la virgule.
       .replace(/(\p{L}),(le)\b/gu, "$1, $2")
       // « 9” étage » : le « e » en exposant est souvent lu comme un guillemet.
-      .replace(/(\d)\s?[”“"'’](?=\s*étage)/gu, "$1e")
+      .replace(/(\d)\s?[”“"'’](?=\s*étage)/gu, "$1e"),
   );
 }
 

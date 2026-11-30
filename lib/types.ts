@@ -3,6 +3,12 @@ export type Status = "processing" | "ready" | "error";
 export type SigneStatus = Status | "a_lire";
 
 export type Genre = "courrier" | "note";
+/**
+ * Genre d'un modèle signé : un courrier, une note, ou un acte (ordre de mission, décision, note de service,
+ * attestation…), qui a un titre et un corps en lignes, mais ni destinataire ni formule d'appel. Un acte ne sert
+ * jamais de mise en page ni d'exemple de style pour un courrier ou une note.
+ */
+export type GenreModele = Genre | "acte";
 
 /** Un courrier signé déposé par l'utilisateur : il sert de modèle de mise en page et de style. */
 export interface Signe {
@@ -18,8 +24,8 @@ export interface Signe {
   type: string;
   objet: string;
   resume: string;
-  /** « courrier » (réponse à la signature du directeur) ou « note » (note au directeur). */
-  genre: Genre;
+  /** « courrier » (réponse à la signature du directeur), « note » (note au directeur) ou « acte ». */
+  genre: GenreModele;
   entete: string;
   /** Bloc d'en-tête de droite : « REPUBLIQUE DE COTE D'IVOIRE / Union – Discipline – Travail ». */
   enteteDroite: string;
@@ -52,6 +58,7 @@ export interface SigneCompteurs {
   total: number;
   prets: number;
   notes: number;
+  actes: number;
   erreurs: number;
   aLire: number;
   enCours: number;

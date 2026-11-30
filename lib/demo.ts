@@ -3,8 +3,9 @@
  * et assemble les réponses à partir de formules administratives d'usage.
  * Le résultat est à relire de près.
  */
+import { separerMotsColles } from "./ocr-texte";
 import { FORMULE_NOTE, adapterPolitesse, appelDepuisDestinataire, politesseDefaut, villeEspacee } from "./style";
-import type { Analyse, Genre, Redaction, Ton } from "./types";
+import type { Analyse, Genre, GenreModele, Redaction, Ton } from "./types";
 
 const MOIS_RE = "janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre";
 const DATE_RE = new RegExp(`\\b(\\d{1,2}(?:er)?)\\s+(${MOIS_RE})\\s+(\\d{4})\\b`, "i");
@@ -22,6 +23,39 @@ const REPUBLIQUE_RE = /^R[ÉE]PUBLIQUE\b/i;
 const DEVISE_RE = /(union|discipline|travail|fraternit|libert|[ée]galit|unit[ée]|progr[èe]s|justice|paix)/i;
 const SEPARATEUR_RE = /^[-_—–=*.\s]{3,}$/;
 const AMPLIATION_RE = /^(ampliations?|copies?(?:\s+[àa])?|destinataires? en copie)\s*:?\s*(.*)$/i;
+/**
+ * Titre d'un acte administratif, en capitales : « ORDRE DE MISSION », « DECISION N°… », « NOTE DE SERVICE »,
+ * « ATTESTATION DE TRAVAIL »… Le libellé sert de type au modèle.
+ */
+const ACTES: [RegExp, string][] = [
+  [/^ORDRE\s*DE\s*MISSION\b/, "Ordre de mission"],
+  [/^ORDRE\s*DE\s*SERVICE\b/, "Ordre de service"],
+  [/^NOTE\s*DE\s*SERVICE\b/, "Note de service"],
+  [/^NOTE\s*CIRCULAIRE\b|^CIRCULAIRE\b/, "Circulaire"],
+  [/^D[ÉE]CISION\b/, "Décision"],
+  [/^ARR[ÊE]T[ÉE]\b/, "Arrêté"],
+  [/^ATTESTATION\b/, "Attestation"],
+  [/^CERTIFICAT\b/, "Certificat"],
+  [/^AUTORISATION\b/, "Autorisation"],
+  [/^COMMUNIQU[ÉE]\b/, "Communiqué"],
+  [/^PROC[ÈE]S[- ]VERBAL\b/, "Procès-verbal"],
+  [/^COMPTE[- ]RENDU\b/, "Compte rendu"],
+  [/^CONVOCATION\b/, "Convocation"],
+];
+/** Ligne en capitales (au moins les trois quarts des lettres). */
+function enCapitales(l: string): boolean {
+  const lettres = l.match(/\p{L}/gu) ?? [];
+  return lettres.length >= 6 && lettres.filter((c) => c === c.toUpperCase()).length >= 0.75 * lettres.length;
+}
+function titreActe(l: string): string {
+  if (!enCapitales(l)) return "";
+  const t = l.toUpperCase();
+  return ACTES.find(([re]) => re.test(t))?.[1] ?? "";
+}
+/** « Fait à Abidjan, le », « Abidjan, le 3 mars 2026 » : la ville et la date d'un acte, en bas de page. */
+const FAIT_A_RE = /^Fait\s*[àa]\s+/i;
+/** Une ligne de formulaire : « Grade : B3 », « Objet de la mission : … ». */
+const LIBELLE_RE = /^[\p{L}][\p{L}'’ .()-]{1,40}\s?:/u;
 
 function isDateLine(l: string) {
   return DATE_LINE_RE.test(l) && l.length < 60;
@@ -46,11 +80,15 @@ function colonnes(l: string): [string, string] | null {
 
 /** Découpe un courrier en blocs : en-tête, références, date, destinataire, objet, appel, corps, politesse, ampliation. */
 export function decouperCourrier(text: string) {
-  const raw = text.replace(/\r/g, "").split("\n");
+  // Les mots en capitales collés (« DESFINANCES ETDUBUDGET ») sont séparés avant le découpage.
+  const raw = text.replace(/\r/g, "").split("\n").map(separerMotsColles);
   const trimmed = raw.map((l) => l.trim());
   const first = trimmed.find(Boolean) ?? "";
   const objetIdx = trimmed.findIndex((l) => /^objet\s*:/i.test(l));
   const appelIdx = trimmed.findIndex((l, i) => (objetIdx < 0 || i > objetIdx) && APPEL_RE.test(l));
+  // Un acte (ordre de mission, décision…) : un titre en capitales avant tout « Objet : », sans formule d'appel.
+  const titreIdx = appelIdx >= 0 ? -1 : trimmed.findIndex((l, i) => i < 40 && (objetIdx < 0 || i < objetIdx) && titreActe(l) !== "");
+  if (titreIdx >= 0) return decouperActe(raw, trimmed, titreIdx);
   const headEnd = objetIdx >= 0 ? objetIdx : appelIdx >= 0 ? appelIdx : Math.min(trimmed.length, 30);
 
   // ── En-tête : lignes non vides avant l'objet, réparties entre les blocs.
@@ -60,7 +98,7 @@ export function decouperCourrier(text: string) {
   const dest: string[] = [];
   let lieu = "";
   let dateBlanche = false;
-  let genre: Genre = "courrier";
+  let genre: GenreModele = "courrier";
   let mode: "left" | "right" | "dest" = "left";
   for (let i = 0; i < headEnd; i++) {
     const line = trimmed[i];
@@ -188,6 +226,7 @@ export function decouperCourrier(text: string) {
 
   return {
     genre,
+    titre: "",
     entete: left.join("\n"),
     enteteDroite: right.join("\n"),
     refs: refs.join("\n"),
@@ -199,6 +238,157 @@ export function decouperCourrier(text: string) {
     appel: appelIdx >= 0 ? trimmed[appelIdx] : "",
     corps,
     politesse,
+    signature: signature.join("\n"),
+    ampliation: ampliation.join("\n"),
+    pied: pied.join("\n"),
+  };
+}
+
+/**
+ * En-tête d'un document (lignes avant l'objet ou le titre) : timbre à gauche, République à droite, références,
+ * ville et date, destinataire.
+ */
+function decouperEntete(raw: string[], trimmed: string[], headEnd: number) {
+  const left: string[] = [];
+  const right: string[] = [];
+  const refs: string[] = [];
+  let lieu = "";
+  let dateBlanche = false;
+  let mode: "left" | "right" = "left";
+  for (let i = 0; i < headEnd; i++) {
+    const line = trimmed[i];
+    if (!line) continue;
+    const cols = colonnes(raw[i].trim());
+    const l = cols ? cols[0] : line;
+    if (cols && (REPUBLIQUE_RE.test(cols[1]) || DEVISE_RE.test(cols[1]) || SEPARATEUR_RE.test(cols[1]))) right.push(cols[1]);
+    if (isDateLine(l)) {
+      const m = l.match(DATE_LINE_RE)!;
+      lieu = m[1].replace(FAIT_A_RE, "").trim();
+      dateBlanche = !m[2];
+      continue;
+    }
+    if (REF_RE.test(l) || CODE_RE.test(l)) {
+      refs.push(l.replace(/\s{2,}/g, " "));
+      continue;
+    }
+    if (REPUBLIQUE_RE.test(l)) {
+      mode = "right";
+      right.push(l);
+      continue;
+    }
+    if (mode === "right" && (DEVISE_RE.test(l) || SEPARATEUR_RE.test(l)) && right.length < 4) {
+      right.push(l);
+      if (SEPARATEUR_RE.test(l)) mode = "left";
+      continue;
+    }
+    mode = "left";
+    left.push(l);
+  }
+  return { left, right, refs, lieu, dateBlanche };
+}
+
+/**
+ * Un acte : en-tête, titre (« ORDRE DE MISSION… »), corps gardé ligne à ligne (c'est souvent un formulaire :
+ * « Grade : », « Fonction : »…), puis « Fait à Abidjan, le », signature, ampliation et pied de page.
+ */
+function decouperActe(raw: string[], trimmed: string[], titreIdx: number) {
+  const tete = decouperEntete(raw, trimmed, titreIdx);
+  let lieu = tete.lieu;
+  let dateBlanche = tete.dateBlanche;
+  // Fin du corps : « Fait à Abidjan, le », sinon la dernière ligne « Abidjan, le … » ; à défaut, le trait du
+  // pied de page. (« de se rendre en mission à Bouaké, » n'est pas une date : il faut « Fait à » ou « le ».)
+  let finIdx = trimmed.findIndex((l, i) => i > titreIdx && FAIT_A_RE.test(l) && l.length < 70);
+  if (finIdx < 0) {
+    for (let i = trimmed.length - 1; i > titreIdx; i--) {
+      if (isDateLine(trimmed[i]) && /\ble\b|\d{4}\.?$/i.test(trimmed[i])) {
+        finIdx = i;
+        break;
+      }
+    }
+  }
+  if (finIdx >= 0) {
+    const m = trimmed[finIdx].match(DATE_LINE_RE);
+    if (m) {
+      lieu = m[1].replace(FAIT_A_RE, "").trim();
+      dateBlanche = !m[2];
+    } else {
+      lieu = trimmed[finIdx].replace(FAIT_A_RE, "").replace(/[,\s]+le\b.*$/i, "").trim();
+      dateBlanche = true;
+    }
+  }
+  const separateur = trimmed.findIndex((l, i) => i > titreIdx && SEPARATEUR_RE.test(l) && l.replace(/\s/g, "").length >= 6);
+  const corpsFin = finIdx >= 0 ? finIdx : separateur >= 0 ? separateur : trimmed.length;
+
+  // Corps : paragraphes séparés par une ligne vide ; dans un paragraphe, chaque ligne de formulaire reste à sa
+  // place, et seule une phrase coupée en fin de ligne (la suite commence par une minuscule) est recollée.
+  const corps: string[] = [];
+  let bloc: string[] = [];
+  const fermer = () => {
+    if (bloc.length) corps.push(bloc.join("\n"));
+    bloc = [];
+  };
+  for (let i = titreIdx; i < corpsFin; i++) {
+    const l = trimmed[i];
+    if (!l) {
+      fermer();
+      continue;
+    }
+    const prec = bloc[bloc.length - 1];
+    if (prec && prec.length >= 60 && /^\p{Ll}/u.test(l) && !LIBELLE_RE.test(l) && !/[.:;]$/.test(prec)) bloc[bloc.length - 1] = `${prec} ${l}`;
+    else bloc.push(l);
+  }
+  fermer();
+
+  // Objet : la ligne « Objet de la mission : … » (ou « Objet : … ») et sa suite, sinon le titre.
+  let objet = "";
+  const lignesCorps = corps.flatMap((p) => p.split("\n"));
+  const io = lignesCorps.findIndex((l) => /^objet\b[^:]{0,30}:/i.test(l));
+  if (io >= 0) {
+    const parts = [lignesCorps[io].replace(/^objet\b[^:]{0,30}:\s*/i, "")];
+    for (let j = io + 1; j < lignesCorps.length && j < io + 4 && !LIBELLE_RE.test(lignesCorps[j]) && !/[.]$/.test(parts[parts.length - 1]); j++) {
+      parts.push(lignesCorps[j]);
+    }
+    objet = parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+  if (!objet) objet = trimmed[titreIdx];
+
+  // Après « Fait à… » : signature (titre du signataire), ampliation, pied de page.
+  const signature: string[] = [];
+  const ampliation: string[] = [];
+  const pied: string[] = [];
+  let zone: "signature" | "ampliation" | "pied" = "signature";
+  for (let k = (finIdx >= 0 ? finIdx + 1 : corpsFin); k < trimmed.length; k++) {
+    const l = trimmed[k];
+    if (!l) continue;
+    if (SEPARATEUR_RE.test(l)) {
+      zone = "pied";
+      continue;
+    }
+    const amp = l.match(AMPLIATION_RE);
+    if (amp && zone !== "pied") {
+      zone = "ampliation";
+      if (amp[2]) ampliation.push(amp[2]);
+      continue;
+    }
+    if (zone === "pied" && pied.length < 4) pied.push(l);
+    else if (zone === "ampliation" && ampliation.length < 8) ampliation.push(l);
+    else if (zone === "signature" && signature.length < 5) signature.push(l);
+  }
+
+  return {
+    genre: "acte" as GenreModele,
+    titre: titreActe(trimmed[titreIdx]),
+    entete: tete.left.join("\n"),
+    enteteDroite: tete.right.join("\n"),
+    refs: tete.refs.join("\n"),
+    lieu,
+    dateBlanche,
+    destinataire: "",
+    objet,
+    pj: "",
+    appel: "",
+    corps,
+    politesse: "",
     signature: signature.join("\n"),
     ampliation: ampliation.join("\n"),
     pied: pied.join("\n"),
@@ -262,9 +452,10 @@ export function analyserSigneDemo(text: string) {
     .join(" ");
   return {
     genre: b.genre,
-    type: typeDeCourrier(`${b.objet}\n${corps}`, b.genre),
+    type: b.genre === "acte" ? b.titre : typeDeCourrier(`${b.objet}\n${corps}`, b.genre),
     objet: b.objet,
-    resume: sentences(corps)[0] ?? "",
+    // Un acte : son titre (« ORDRE DE MISSION EN COTE D'IVOIRE ») ; un courrier : sa première phrase.
+    resume: b.genre === "acte" ? (b.corps[0]?.split("\n")[0] ?? "") : (sentences(corps)[0] ?? ""),
     entete: b.entete,
     enteteDroite: b.enteteDroite,
     refs: b.refs,

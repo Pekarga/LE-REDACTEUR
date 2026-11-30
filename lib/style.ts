@@ -1,4 +1,4 @@
-import type { Genre, MiseEnForme, Signe } from "./types";
+import type { Genre, GenreModele, MiseEnForme, Signe } from "./types";
 
 /** Mise en forme par défaut : celle de vos courriers signés (Arial 12, justifié). */
 export const MISE_EN_FORME_DEFAUT: MiseEnForme = {
@@ -160,6 +160,12 @@ export const FORMULE_NOTE = "Vos instructions m'obligeraient.";
 export const GENRES: Record<Genre, string> = {
   courrier: "Courrier de réponse",
   note: "Note au Directeur",
+};
+
+/** Genres d'un modèle signé : un acte (ordre de mission, décision…) n'est pas un courrier. */
+export const GENRES_MODELE: Record<GenreModele, string> = {
+  ...GENRES,
+  acte: "Acte (ordre de mission, décision…)",
 };
 
 /** Règles de rédaction communes à l'analyse et à la rédaction par Claude. */

@@ -12,6 +12,7 @@ import type {
   MiseEnForme,
   Dossier,
   DossierSummary,
+  GenreModele,
   Piece,
   PieceRole,
   Signe,
@@ -260,6 +261,8 @@ export type Page = { limite?: number; decalage?: number };
 const borne = (n: number | undefined, def: number, max: number) => Math.max(0, Math.min(max, Math.floor(n ?? def)));
 
 const now = () => new Date().toISOString();
+/** Genre d'un modèle signé lu en base. */
+const genreModele = (g: unknown): GenreModele => (g === "note" || g === "acte" ? g : "courrier");
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 /** Met à jour les colonnes autorisées d'une table à partir d'un objet partiel. */
@@ -325,7 +328,7 @@ function toSigne(r: Row): Signe {
     type: str(r.type),
     objet: str(r.objet),
     resume: str(r.resume),
-    genre: str(r.genre) === "note" ? "note" : "courrier",
+    genre: genreModele(r.genre),
     entete: str(r.entete),
     enteteDroite: str(r.entete_droite),
     refs: str(r.refs),
@@ -392,7 +395,7 @@ function toResume(r: Row): SigneSummary {
     resume: str(r.resume),
     defaut: Boolean(r.defaut),
     demo: Boolean(r.demo),
-    genre: str(r.genre) === "note" ? "note" : "courrier",
+    genre: genreModele(r.genre),
   };
 }
 
@@ -406,7 +409,8 @@ export function listSignes(opts: Page & { q?: string; prets?: boolean } = {}): {
     const rows = parIds(`SELECT ${COLS_RESUME} FROM signes WHERE id IN (?)`, ids.slice(decalage, decalage + limite));
     return { signes: rows.map(toResume), total: ids.length };
   }
-  const filtre = opts.prets ? "WHERE status = 'ready'" : "";
+  // « Prêts » : les modèles qui peuvent servir de mise en page à un courrier ou une note (pas les actes).
+  const filtre = opts.prets ? "WHERE status = 'ready' AND genre != 'acte'" : "";
   const rows = getDb()
     .prepare(`SELECT ${COLS_RESUME} FROM signes ${filtre} ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?`)
     .all(limite, decalage) as Row[];
@@ -418,6 +422,7 @@ export function compterSignes(): SigneCompteurs {
   const r = getDb()
     .prepare(
       `SELECT COUNT(*) AS total, SUM(status = 'ready') AS prets, SUM(status = 'ready' AND genre = 'note') AS notes,
+        SUM(status = 'ready' AND genre = 'acte') AS actes,
         SUM(status = 'error') AS erreurs, SUM(status = 'a_lire') AS a_lire, SUM(status = 'processing') AS en_cours FROM signes`,
     )
     .get() as Row;
@@ -425,6 +430,7 @@ export function compterSignes(): SigneCompteurs {
     total: Number(r.total ?? 0),
     prets: Number(r.prets ?? 0),
     notes: Number(r.notes ?? 0),
+    actes: Number(r.actes ?? 0),
     erreurs: Number(r.erreurs ?? 0),
     aLire: Number(r.a_lire ?? 0),
     enCours: Number(r.en_cours ?? 0),
@@ -452,7 +458,7 @@ export function modelesProches(genre: Signe["genre"], type: string, miseEnPageId
   return (
     getDb()
       .prepare(
-        `SELECT * FROM signes WHERE status = 'ready' AND texte != ''
+        `SELECT * FROM signes WHERE status = 'ready' AND texte != '' AND genre != 'acte'
          ORDER BY ((genre = ?) * ? + (? != '' AND lower(type) = ?) * 4 + (? != '' AND instr(lower(type), ?) > 0) + (id = ?) * 2) DESC,
            defaut DESC, created_at DESC LIMIT ?`,
       )
@@ -480,12 +486,12 @@ export function defaultSigne(genre?: Signe["genre"]): Signe | null {
   const r = (genre
     ? getDb()
         .prepare(
-          "SELECT * FROM signes WHERE status = 'ready' ORDER BY (genre = ?) DESC, defaut DESC, (logo IS NOT NULL) DESC, (entete_droite != '') DESC, created_at DESC LIMIT 1",
+          "SELECT * FROM signes WHERE status = 'ready' AND genre != 'acte' ORDER BY (genre = ?) DESC, defaut DESC, (logo IS NOT NULL) DESC, (entete_droite != '') DESC, created_at DESC LIMIT 1",
         )
         .get(genre)
     : getDb()
         .prepare(
-          "SELECT * FROM signes WHERE status = 'ready' ORDER BY defaut DESC, (logo IS NOT NULL) DESC, (entete_droite != '') DESC, created_at DESC LIMIT 1",
+          "SELECT * FROM signes WHERE status = 'ready' AND genre != 'acte' ORDER BY defaut DESC, (logo IS NOT NULL) DESC, (entete_droite != '') DESC, created_at DESC LIMIT 1",
         )
         .get()) as
     | Row
@@ -934,6 +940,24 @@ export function relireModelesScannes(): number {
   }
   setSetting("relecture_ocr_056", "1");
   return n;
+}
+
+/** Les modèles prêts et leur texte, pour une correction faite une seule fois au démarrage. */
+export function modelesPrets(): { id: string; genre: GenreModele; defaut: boolean; texte: string; entete: string; enteteDroite: string; pied: string }[] {
+  return (getDb().prepare("SELECT id, genre, defaut, texte, entete, entete_droite, pied FROM signes WHERE status = 'ready'").all() as Row[]).map((r) => ({
+    id: String(r.id),
+    genre: genreModele(r.genre),
+    defaut: Boolean(r.defaut),
+    texte: str(r.texte),
+    entete: str(r.entete),
+    enteteDroite: str(r.entete_droite),
+    pied: str(r.pied),
+  }));
+}
+
+/** Un acte n'est jamais la mise en page par défaut des courriers. */
+export function retirerDefaut(id: string): void {
+  getDb().prepare("UPDATE signes SET defaut = 0 WHERE id = ?").run(id);
 }
 
 export function statistiques(): { signes: number; dossiers: number; pieces: number; courriers: number } {

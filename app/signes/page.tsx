@@ -7,7 +7,7 @@ import { SCAN_LU } from "@/components/LecteurScans";
 import { Pagination, usePagination } from "@/components/Pagination";
 import { formatDate } from "@/components/time";
 import { envoyerParLots, uploadForm } from "@/components/upload";
-import { GENRES } from "@/lib/style";
+import { GENRES_MODELE } from "@/lib/style";
 import type { SigneCompteurs, SigneSummary } from "@/lib/types";
 
 const PAGE = 50;
@@ -183,7 +183,9 @@ export default function SignesPage() {
         {c && c.total > 0 && (
           <p className="small muted">
             {c.prets} modèle{c.prets > 1 ? "s" : ""} prêt{c.prets > 1 ? "s" : ""}
-            {c.prets > 0 && ` : ${c.prets - c.notes} courrier${c.prets - c.notes > 1 ? "s" : ""}, ${c.notes} note${c.notes > 1 ? "s" : ""}`}
+            {c.prets > 0 &&
+              ` : ${c.prets - c.notes - c.actes} courrier${c.prets - c.notes - c.actes > 1 ? "s" : ""}, ${c.notes} note${c.notes > 1 ? "s" : ""}` +
+                (c.actes ? `, ${c.actes} acte${c.actes > 1 ? "s" : ""} (ordres de mission, décisions…)` : "")}
             {c.aLire + c.enCours > 0 && ` · ${c.aLire + c.enCours} en cours de lecture`}. Cliquez sur une étoile pour choisir la
             mise en page par défaut ; sinon, Le rédacteur prend le modèle le plus complet.
           </p>
@@ -257,7 +259,7 @@ export default function SignesPage() {
                         <span className="text-red">Lecture impossible</span>
                       ) : (
                         <>
-                          <span>{GENRES[s.genre]}</span>
+                          <span>{GENRES_MODELE[s.genre]}</span>
                           {s.type && <span>· {s.type}</span>}
                           <span>· {formatDate(s.createdAt)}</span>
                         </>
@@ -269,7 +271,7 @@ export default function SignesPage() {
                     {s.status === "error" && <span className="pill pill-red">Erreur</span>}
                   </span>
                 </Link>
-                {s.status === "ready" && (
+                {s.status === "ready" && s.genre !== "acte" && (
                   <button
                     className={`icon-btn star ${s.defaut ? "on" : ""}`}
                     onClick={() => defaut(s)}

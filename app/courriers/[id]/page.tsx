@@ -25,7 +25,7 @@ import {
 import { LetterSheet, type LetterFields } from "@/components/LetterSheet";
 import { texteTravail, type InfosModele } from "@/components/modele";
 import { useShellActions, useShellStatus } from "@/components/Shell";
-import { GENRES, POLICES, aujourdhui, refsPourNouveauCourrier } from "@/lib/style";
+import { GENRES, GENRES_MODELE, POLICES, aujourdhui, refsPourNouveauCourrier } from "@/lib/style";
 import type { Travail } from "@/lib/modele";
 import type { Courrier, MiseEnForme, Signe, SigneSummary } from "@/lib/types";
 
@@ -128,7 +128,7 @@ export default function CourrierPage() {
     load();
     fetch("/api/signes")
       .then((r) => (r.ok ? r.json() : { signes: [] }))
-      .then((d: { signes: SigneSummary[] }) => setModeles(d.signes.filter((s) => s.status === "ready")));
+      .then((d: { signes: SigneSummary[] }) => setModeles(d.signes.filter((s) => s.status === "ready" && s.genre !== "acte")));
   }, [load]);
 
   useEffect(() => {
@@ -429,7 +429,7 @@ export default function CourrierPage() {
                   >
                     <FileIcon size={18} />
                     <span>
-                      <strong>{s.type || GENRES[s.genre]}</strong>
+                      <strong>{s.type || GENRES_MODELE[s.genre]}</strong>
                       <small>{s.objet || s.nomFichier}</small>
                     </span>
                   </button>

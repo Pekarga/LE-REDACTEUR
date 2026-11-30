@@ -54,7 +54,7 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
   }
   const patch: Partial<Signe> = {};
   for (const k of EDITABLE) if (typeof body[k] === "string") (patch as Record<string, string>)[k] = body[k] as string;
-  if (body.genre === "courrier" || body.genre === "note") patch.genre = body.genre;
+  if (body.genre === "courrier" || body.genre === "note" || body.genre === "acte") patch.genre = body.genre;
   if (typeof body.dateBlanche === "boolean") patch.dateBlanche = body.dateBlanche;
   updateSigne(id, patch);
   return Response.json({ signe: getSigne(id) });

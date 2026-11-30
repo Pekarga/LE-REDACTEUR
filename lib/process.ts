@@ -5,22 +5,27 @@ import {
   defaultSigne,
   getCourrier,
   getDossier,
+  getSetting,
   getSigne,
   getSigneFiles,
   listPieces,
   listPiecesWithPath,
+  modelesPrets,
   modelesProches,
   piecesEnAttente,
+  retirerDefaut,
+  setSetting,
   signesContiennent,
   updateCourrier,
   updateDossier,
   updateSigne,
 } from "./db";
-import { analyserDossierDemo, analyserSigneDemo, redigerDemo, retoucherDemo } from "./demo";
+import { analyserDossierDemo, analyserSigneDemo, decouperCourrier, redigerDemo, retoucherDemo } from "./demo";
 import { analyserDossierClaude, analyserSigneClaude, redigerClaude, retoucherClaude, type Block } from "./claude";
 import { docxLogo, docxPied, fileKind, imageMime, readText } from "./extract";
 import { enFile } from "./file-attente";
 import { readOcr, sansTexte } from "./files";
+import { separerMotsColles } from "./ocr-texte";
 import { analyserDossierLocal, demandeurIncomplet, redigerLocal, retoucherLocal, type PieceTexte } from "./local";
 import { modeleDisponible, type Travail } from "./modele";
 import { FILES_DIR } from "./paths";
@@ -115,6 +120,36 @@ export async function processSigne(id: string): Promise<void> {
     console.error("[processSigne]", err);
     updateSigne(id, { status: "error", error: message(err) });
   }
+}
+
+/**
+ * Une seule fois, au démarrage de la version 0.5.9 :
+ * - les mots en capitales collés par la lecture des scans sont séparés dans les modèles (« DESFINANCES
+ *   ETDUBUDGET » → « DES FINANCES ET DU BUDGET ») ;
+ * - les actes (ordres de mission, décisions, notes de service…) enregistrés comme des courriers, dont tout
+ *   le texte était rangé dans l'en-tête, sont relus comme des actes : en-tête, titre, corps, « Fait à …, le ».
+ */
+export function corrigerModeles059(): { decolles: number; actes: number } {
+  const bilan059 = { decolles: 0, actes: 0 };
+  if (getSetting("modeles_059") === "1") return bilan059;
+  const separer = (t: string) => t.split("\n").map(separerMotsColles).join("\n");
+  for (const m of modelesPrets()) {
+    const texte = separer(m.texte);
+    if (m.genre !== "acte" && texte && decouperCourrier(texte).genre === "acte") {
+      const lu = analyserSigneDemo(texte);
+      updateSigne(m.id, { ...lu, pied: lu.pied || m.pied, texte });
+      if (m.defaut) retirerDefaut(m.id);
+      bilan059.actes++;
+      continue;
+    }
+    const patch = { texte, entete: separer(m.entete), enteteDroite: separer(m.enteteDroite) };
+    if (patch.texte !== m.texte || patch.entete !== m.entete || patch.enteteDroite !== m.enteteDroite) {
+      updateSigne(m.id, patch);
+      bilan059.decolles++;
+    }
+  }
+  setSetting("modeles_059", "1");
+  return bilan059;
 }
 
 /* ───────────── Pièces envoyées à Claude ───────────── */
@@ -381,7 +416,7 @@ export async function processCourrier(courrierId: string, dossierId: string): Pr
         ton: dossier.ton,
         modele: signe
           ? {
-              genre: signe.genre,
+              genre: signe.genre === "note" ? "note" : "courrier",
               appel: signe.appel,
               politesse: signe.politesse,
               destinataire: signe.destinataire,

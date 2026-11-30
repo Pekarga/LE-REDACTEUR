@@ -1,5 +1,5 @@
 import { relireModelesScannes, relireTextesIllisibles, remettreScansEnLecture, travauxInterrompus } from "./db";
-import { lancerCourrier, lancerDossier, lancerSigne } from "./process";
+import { corrigerModeles059, lancerCourrier, lancerDossier, lancerSigne } from "./process";
 import { sauvegardeAuto } from "./sauvegarde";
 
 /**
@@ -21,6 +21,10 @@ export function demarrer(): void {
       }
       const modeles = relireModelesScannes();
       if (modeles) console.log(`[démarrage] ${modeles} modèle(s) scanné(s) relu(s) avec la nouvelle lecture`);
+      const corriges = corrigerModeles059();
+      if (corriges.actes || corriges.decolles) {
+        console.log(`[démarrage] modèles corrigés : ${corriges.actes} acte(s) relu(s), ${corriges.decolles} en-tête(s) aux mots décollés`);
+      }
       const t = travauxInterrompus();
       for (const id of t.dossiers) lancerDossier(id);
       for (const c of t.courriers) lancerCourrier(c.id, c.dossierId);
