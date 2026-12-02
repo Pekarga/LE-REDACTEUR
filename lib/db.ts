@@ -418,6 +418,24 @@ export function listSignes(opts: Page & { q?: string; prets?: boolean } = {}): {
   return { signes: rows.map(toResume), total };
 }
 
+/**
+ * Place d'un modèle dans la liste des modèles (du plus récent au plus ancien) : le précédent, le suivant,
+ * son rang et le total, pour passer d'un modèle à l'autre sans revenir à la liste.
+ */
+export function voisinsSigne(id: string): { precedent: string | null; suivant: string | null; rang: number; total: number } | null {
+  const d = getDb();
+  const r = d.prepare("SELECT rowid AS n, created_at FROM signes WHERE id = ?").get(id) as Row | undefined;
+  if (!r) return null;
+  const avant = "(created_at > ? OR (created_at = ? AND rowid > ?))";
+  const apres = "(created_at < ? OR (created_at = ? AND rowid < ?))";
+  const v = [r.created_at, r.created_at, r.n] as Value[];
+  const precedent = d.prepare(`SELECT id FROM signes WHERE ${avant} ORDER BY created_at ASC, rowid ASC LIMIT 1`).get(...v) as Row | undefined;
+  const suivant = d.prepare(`SELECT id FROM signes WHERE ${apres} ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(...v) as Row | undefined;
+  const rang = Number((d.prepare(`SELECT COUNT(*) AS n FROM signes WHERE ${avant}`).get(...v) as Row).n) + 1;
+  const total = Number((d.prepare("SELECT COUNT(*) AS n FROM signes").get() as Row).n);
+  return { precedent: precedent ? String(precedent.id) : null, suivant: suivant ? String(suivant.id) : null, rang, total };
+}
+
 export function compterSignes(): SigneCompteurs {
   const r = getDb()
     .prepare(
@@ -943,16 +961,8 @@ export function relireModelesScannes(): number {
 }
 
 /** Les modèles prêts et leur texte, pour une correction faite une seule fois au démarrage. */
-export function modelesPrets(): { id: string; genre: GenreModele; defaut: boolean; texte: string; entete: string; enteteDroite: string; pied: string }[] {
-  return (getDb().prepare("SELECT id, genre, defaut, texte, entete, entete_droite, pied FROM signes WHERE status = 'ready'").all() as Row[]).map((r) => ({
-    id: String(r.id),
-    genre: genreModele(r.genre),
-    defaut: Boolean(r.defaut),
-    texte: str(r.texte),
-    entete: str(r.entete),
-    enteteDroite: str(r.entete_droite),
-    pied: str(r.pied),
-  }));
+export function modelesPrets(): Signe[] {
+  return (getDb().prepare("SELECT * FROM signes WHERE status = 'ready'").all() as Row[]).map(toSigne);
 }
 
 /** Un acte n'est jamais la mise en page par défaut des courriers. */

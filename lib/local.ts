@@ -15,9 +15,10 @@ import {
   exemplesTexte,
   type DemandeRedaction,
 } from "./consignes";
+import { paragrapheParasite } from "./lisibilite";
 import { CARACTERES_PAR_JETON, CONTEXTE, demanderAuModele, type Travail } from "./modele";
-import { adapterPolitesse } from "./style";
-import type { Analyse, Redaction, Signe } from "./types";
+import { FORMULE_NOTE, adapterPolitesse, politesseDefaut } from "./style";
+import type { Analyse, Genre, Redaction, Signe } from "./types";
 
 type Avancement = (t: Travail) => void;
 export type PieceTexte = { nom: string; role: "dossier" | "justificatif"; texte: string };
@@ -135,7 +136,27 @@ export async function redigerLocal(
     }
   }
   r.destinataire = bloc(r.destinataire);
-  return r;
+  return completer(r, input.genre);
+}
+
+/**
+ * Un projet complet et propre : le texte d'un scan recopié par le modèle (tableau, filigrane, débris) est
+ * retiré du corps, et un bloc laissé vide reçoit la formule d'usage ou un repère [à compléter].
+ */
+export function completer(r: Redaction, genre: Genre): Redaction {
+  const note = genre === "note";
+  const corps = r.corps.map((p) => p.trim()).filter((p) => p && (p.includes("[à compléter") || !paragrapheParasite(p)));
+  const destinataire = r.destinataire.trim() || (note ? "NOTE A\nMONSIEUR LE DIRECTEUR" : "A\n[à compléter : destinataire]");
+  const appel = note ? r.appel : r.appel.trim() || "[à compléter : formule d'appel],";
+  const politesse = r.politesse.trim() || (note ? FORMULE_NOTE : politesseDefaut(appel));
+  return {
+    ...r,
+    destinataire,
+    appel,
+    corps: corps.length ? corps : ["[à compléter : réponse sur le fond]"],
+    politesse,
+    objet: r.objet.trim() || "[à compléter : objet]",
+  };
 }
 
 async function redigerBrut(

@@ -3,6 +3,7 @@
  * et assemble les réponses à partir de formules administratives d'usage.
  * Le résultat est à relire de près.
  */
+import { paragrapheParasite } from "./lisibilite";
 import { separerMotsColles } from "./ocr-texte";
 import { FORMULE_NOTE, adapterPolitesse, appelDepuisDestinataire, politesseDefaut, villeEspacee } from "./style";
 import type { Analyse, Genre, GenreModele, Redaction, Ton } from "./types";
@@ -23,6 +24,40 @@ const REPUBLIQUE_RE = /^R[ÉE]PUBLIQUE\b/i;
 const DEVISE_RE = /(union|discipline|travail|fraternit|libert|[ée]galit|unit[ée]|progr[èe]s|justice|paix)/i;
 const SEPARATEUR_RE = /^[-_—–=*.\s]{3,}$/;
 const AMPLIATION_RE = /^(ampliations?|copies?(?:\s+[àa])?|destinataires? en copie)\s*:?\s*(.*)$/i;
+/** « DESTINATAIRE : Monsieur le Président… » (bordereau d'envoi, soit-transmis). */
+const DESTINATAIRE_RE = /^DESTINATAIRES?\s*:\s*(.*)$/i;
+/** Pied de page : adresse, boîte postale, téléphone, courriel de la direction. */
+const PIED_RE = /(Cit[ée]\s+Financi[èe]re|\bB\.?\s?P\.?\s?V?\s?\d{1,4}\b|\bT[ée]l\s*[.:]|\bFax\s*[.:]|\bE-?mail\s*:|\bCourriel\s*:|www\.|@[\w-]+\.\s?[a-z]{2,})/i;
+/** Libellé en capitales d'un formulaire : « OBSERVATIONS : », « NOMBRE DE PIECES : ». */
+const LIBELLE_CAPITALES_RE = /^\p{Lu}{3,}[\p{Lu}\s'’]*\s?:/u;
+/** Villes reconnues dans le pied de page, quand le courrier n'a pas de ligne « Abidjan, le ». */
+const VILLES_RE =
+  /\b(Abidjan|Yamoussoukro|Bouak[ée]|Korhogo|Daloa|San[- ]P[ée]dro|Gagnoa|Abengourou|Odienn[ée]|S[ée]gu[ée]la|Bondoukou|Divo|Soubr[ée]|Agboville|Dabou|Grand[- ]Bassam|Bingerville|Dimbokro|Katiola|Ferkess[ée]dougou|Boundiali|Guiglo|Aboisso|Adzop[ée])\b/i;
+
+/** Un bloc qui contient l'adresse du pied de page (« Plateau - Cité Financière… », « BP V 20 Abidjan - Tél… »). */
+export function contientPiedDePage(bloc: string): boolean {
+  return bloc.split("\n").some((l) => PIED_RE.test(l));
+}
+
+/** Une référence dont le début a été mal lu (« IMFB/DGBF/DCB/ha »). */
+export function referenceMalLue(refs: string): boolean {
+  return /^(?:[I|l]|\/)\s?M[A-Z]{1,5}\s?\/\s?[A-Z]{2,}/m.test(refs);
+}
+
+/** « IMFB/DGBF/DCB/ha » : le numéro tamponné a été effacé et la barre lue « I ». */
+function normaliserReference(l: string): string {
+  return l.replace(/^(?:[I|l]|\/)\s?(?=M[A-Z]{1,5}\s?\/\s?[A-Z]{2,})/, "N° ______/");
+}
+
+/** Le texte d'une ligne pour la comparer à l'en-tête : capitales, sans accents ni ponctuation. */
+function cle(l: string): string {
+  return l
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, " ")
+    .trim();
+}
 /**
  * Titre d'un acte administratif, en capitales : « ORDRE DE MISSION », « DECISION N°… », « NOTE DE SERVICE »,
  * « ATTESTATION DE TRAVAIL »… Le libellé sert de type au modèle.
@@ -116,8 +151,14 @@ export function decouperCourrier(text: string) {
       continue;
     }
     if (REF_RE.test(l) || CODE_RE.test(l)) {
-      refs.push(l.replace(/\s{2,}/g, " "));
+      refs.push(normaliserReference(l.replace(/\s{2,}/g, " ")));
       if (mode === "dest") mode = "left";
+      continue;
+    }
+    const destinataireLibelle = l.match(DESTINATAIRE_RE);
+    if (destinataireLibelle) {
+      mode = "dest";
+      if (destinataireLibelle[1]) dest.push(destinataireLibelle[1]);
       continue;
     }
     if (/^NOTE\s+(A|À)\b/i.test(l)) {
@@ -162,7 +203,16 @@ export function decouperCourrier(text: string) {
     for (; j < trimmed.length && j < objetIdx + 6; j++) {
       const l = trimmed[j];
       if (!l) continue;
-      if (APPEL_RE.test(l) || l.length > 70 || /[.:]$/.test(parts[parts.length - 1]) || /^(p\.\s?j|r[ée]f)/i.test(l)) break;
+      if (
+        APPEL_RE.test(l) ||
+        l.length > 70 ||
+        /[.:]$/.test(parts[parts.length - 1]) ||
+        /^(p\.\s?j|r[ée]f)/i.test(l) ||
+        SEPARATEUR_RE.test(l) ||
+        PIED_RE.test(l) ||
+        LIBELLE_CAPITALES_RE.test(l)
+      )
+        break;
       parts.push(l);
     }
     objet = parts.join(" ").replace(/\s+/g, " ").trim();
@@ -171,14 +221,29 @@ export function decouperCourrier(text: string) {
 
   // ── Corps jusqu'à la formule de politesse (ou « Vos instructions m'obligeraient. »).
   const politesseIdx = trimmed.findIndex((l, i) => i >= bodyStart && POLITESSE_RE.test(l));
-  const bodyEnd = politesseIdx >= 0 ? politesseIdx : trimmed.length;
+  // Sans formule de politesse (bordereau, soit-transmis), le courrier s'arrête à son pied de page : la suite
+  // est une pièce annexée (tableau, état) ou une autre page du scan.
+  const piedIdx =
+    politesseIdx >= 0
+      ? -1
+      : trimmed.findIndex((l, i) => i >= bodyStart && (PIED_RE.test(l) || (SEPARATEUR_RE.test(l) && PIED_RE.test(trimmed[i + 1] ?? trimmed[i + 2] ?? ""))));
+  const bodyEnd = politesseIdx >= 0 ? politesseIdx : piedIdx >= 0 ? piedIdx : trimmed.length;
   const pj = trimmed.find((l) => /^(p\.\s?j\.?|pi[èe]ces? jointes?)\s*:/i.test(l))?.replace(/^[^:]*:\s*/, "") ?? "";
+  // L'en-tête répété en haut d'une page suivante, le pied de page, les filigranes et les débris du scan ne
+  // font pas partie du corps.
+  const enteteLu = cle([...left, ...right, ...refs].join(" "));
+  const horsCorps = (p: string) =>
+    SEPARATEUR_RE.test(p) ||
+    PIED_RE.test(p) ||
+    (cle(p).length >= 5 && enteteLu.includes(cle(p))) ||
+    (/^(R[ÉE]PUBLIQUE|MINIST[ÈE]RE)\b/i.test(p) && p.length < 90) ||
+    paragrapheParasite(p);
   const corps = trimmed
     .slice(bodyStart, bodyEnd)
     .join("\n")
     .split(/\n\s*\n/)
     .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
-    .filter((p) => p && !/^(p\.\s?j\.?|pi[èe]ces? jointes?)\s*:/i.test(p));
+    .filter((p) => p && !/^(p\.\s?j\.?|pi[èe]ces? jointes?)\s*:/i.test(p) && !horsCorps(p));
 
   // ── Politesse, signature tapée, ampliation. On s'arrête si l'en-tête se répète (deuxième courrier du fichier).
   let politesse = "";
@@ -208,7 +273,12 @@ export function decouperCourrier(text: string) {
         inPied = true;
         continue;
       }
+      // L'adresse de la direction (« Plateau - Cité Financière… », « BP V 20 Abidjan - Tél… ») est le pied de
+      // page, même sans trait au-dessus.
+      if (PIED_RE.test(l)) inPied = true;
       if (inPied) {
+        // Après le pied de page vient une autre page du scan (pièce annexée) : le courrier est fini.
+        if (pied.length && !PIED_RE.test(l)) break;
         if (pied.length < 4) pied.push(l);
         continue;
       }
@@ -221,6 +291,24 @@ export function decouperCourrier(text: string) {
       if (inAmpliation) {
         if (ampliation.length < 8) ampliation.push(l);
       } else if (signature.length < 5) signature.push(l);
+    }
+  }
+
+  // Sans formule de politesse : le pied de page qui ferme le courrier.
+  if (politesseIdx < 0 && piedIdx >= 0) {
+    for (let k = piedIdx; k < trimmed.length && pied.length < 4; k++) {
+      const l = trimmed[k];
+      if (!l || SEPARATEUR_RE.test(l)) continue;
+      if (!PIED_RE.test(l)) break;
+      pied.push(l);
+    }
+  }
+  // Sans « Abidjan, le » (date tamponnée, bordereau) : la ville de l'adresse du pied de page.
+  if (!lieu) {
+    const ville = pied.join(" ").match(VILLES_RE)?.[1];
+    if (ville) {
+      lieu = ville.charAt(0).toUpperCase() + ville.slice(1);
+      dateBlanche = true;
     }
   }
 
@@ -364,6 +452,9 @@ function decouperActe(raw: string[], trimmed: string[], titreIdx: number) {
       zone = "pied";
       continue;
     }
+    if (PIED_RE.test(l)) zone = "pied";
+    // Après le pied de page : une autre page du scan.
+    if (zone === "pied" && pied.length && !PIED_RE.test(l)) break;
     const amp = l.match(AMPLIATION_RE);
     if (amp && zone !== "pied") {
       zone = "ampliation";

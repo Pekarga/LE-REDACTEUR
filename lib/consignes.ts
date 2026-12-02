@@ -3,6 +3,7 @@
  * (lib/local.ts) et, pour une installation web avec clé, Claude (lib/claude.ts).
  */
 import { z } from "zod";
+import { decouperCourrier } from "./demo";
 import { REGLES_ANTI_IA } from "./relecture";
 import { REGLES_REDACTION } from "./style";
 import type { Analyse, Genre, Redaction, Signe, Ton } from "./types";
@@ -79,6 +80,18 @@ ${REGLES_ANTI_IA}
 - Suis l'instruction du directeur portée sur le dossier, puis les consignes de l'agent.
 - Rédige seulement l'objet, le destinataire, la formule d'appel, le corps, la formule de politesse (ou la formule finale d'une note), les pièces jointes et l'ampliation : l'en-tête, les références, la date et la signature viennent de la mise en page.`;
 
+/**
+ * Le texte d'un courrier signé donné en exemple : destinataire, objet, appel, corps et politesse tels que
+ * le découpage les a lus, sans l'en-tête, le pied de page, les pièces annexées ni les débris d'un scan.
+ */
+function texteExemple(m: Signe): string {
+  const b = m.texte.trim() ? decouperCourrier(m.texte) : null;
+  const lu = b
+    ? [b.destinataire, b.objet && `Objet : ${b.objet}`, b.appel, ...b.corps, b.politesse].filter(Boolean).join("\n\n")
+    : "";
+  return lu.length > 80 ? lu : [m.destinataire, m.appel, m.politesse, m.ampliation].filter(Boolean).join("\n");
+}
+
 /** Les courriers signés, en exemples de style. limite : nombre de caractères gardés par courrier. */
 export function exemplesTexte(modeles: Signe[], limite = Infinity): string {
   if (!modeles.length) {
@@ -86,7 +99,7 @@ export function exemplesTexte(modeles: Signe[], limite = Infinity): string {
   }
   const exemples = modeles
     .map((m, i) => {
-      let texte = m.texte.trim() || [m.destinataire, m.appel, m.politesse, m.ampliation].join("\n");
+      let texte = texteExemple(m);
       if (texte.length > limite) texte = `${texte.slice(0, limite).replace(/\s+\S*$/, "")}\n[…]`;
       return `<courrier_signe numero="${i + 1}" genre="${m.genre}" type="${m.type}">\n${texte}\n</courrier_signe>`;
     })

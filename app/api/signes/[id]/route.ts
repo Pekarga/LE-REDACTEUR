@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { guard } from "@/lib/auth";
-import { deleteSigne, getSigne, getSigneFiles, setDefaultSigne, updateSigne } from "@/lib/db";
+import { deleteSigne, getSigne, getSigneFiles, setDefaultSigne, updateSigne, voisinsSigne } from "@/lib/db";
 import fs from "node:fs/promises";
 import { ocrPath, writeOcr } from "@/lib/files";
 import { lancerSigne } from "@/lib/process";
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest, { params }: Ctx) {
   if (denied) return denied;
   const signe = getSigne((await params).id);
   if (!signe) return Response.json({ error: "Courrier introuvable." }, { status: 404 });
-  return Response.json({ signe });
+  return Response.json({ signe, voisins: voisinsSigne(signe.id) });
 }
 
 export async function PATCH(req: NextRequest, { params }: Ctx) {

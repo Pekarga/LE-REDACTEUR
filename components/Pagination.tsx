@@ -5,6 +5,16 @@ import { TAILLES, numeros, type Liste } from "@/lib/pagination";
 // Les choix sont gardés par le serveur (l'adresse de l'appli de bureau change à chaque démarrage, si bien que la
 // mémoire du navigateur serait perdue) ; ils sont lus une fois, puis gardés en mémoire pendant la session.
 let memoire: Partial<Record<Liste, number>> | null = null;
+// La page affichée de chaque liste, gardée pendant la session : au retour d'un modèle, la liste rouvre à la
+// même page.
+const pages: Partial<Record<Liste, number>> = {};
+
+/** Rouvre une liste à la page qui contient l'élément de ce rang (1 pour le premier). */
+export function pageDuRang(liste: Liste, rang: number): void {
+  choixEnregistres().then((m) => {
+    pages[liste] = Math.max(1, Math.ceil(rang / (m[liste] ?? TAILLES[0])));
+  });
+}
 let lecture: Promise<Partial<Record<Liste, number>>> | null = null;
 
 function choixEnregistres(): Promise<Partial<Record<Liste, number>>> {
@@ -22,7 +32,13 @@ function choixEnregistres(): Promise<Partial<Record<Liste, number>>> {
  */
 export function usePagination(liste: Liste) {
   const [parPage, setParPage] = useState<number | null>(memoire ? (memoire[liste] ?? TAILLES[0]) : null);
-  const [page, setPage] = useState(1);
+  const [page, setPageEtat] = useState(pages[liste] ?? 1);
+  const setPage = (p: number | ((p: number) => number)) =>
+    setPageEtat((avant) => {
+      const n = typeof p === "function" ? p(avant) : p;
+      pages[liste] = n;
+      return n;
+    });
 
   useEffect(() => {
     let actif = true;

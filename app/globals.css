@@ -251,6 +251,8 @@ label.form-row, .form-grid .form-row { flex-direction: column; gap: 4px; }
 .note-meta { color: var(--ink-3); font-size: 0.88rem; margin: 0 0 8px 48px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .title-input { flex: 1; min-width: 200px; font-size: 1.45rem; font-weight: 700; color: var(--navy); line-height: 1.25; border: 0; background: transparent; padding: 2px 0; outline: none; border-bottom: 2px solid transparent; }
 .title-input:focus { border-bottom-color: var(--red); }
+.modele-nav { display: flex; align-items: center; gap: 6px; }
+.modele-nav .small { white-space: nowrap; }
 .editor-title { flex: 1; min-width: 160px; display: flex; flex-direction: column; line-height: 1.25; }
 .editor-title strong { font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .conseil { display: flex; gap: 12px; align-items: flex-start; padding: 14px; border-radius: var(--radius); background: #effaf3; border: 1px solid #cfe9da; }

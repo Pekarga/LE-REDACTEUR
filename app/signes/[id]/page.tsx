@@ -3,12 +3,15 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BackIcon, OpenIcon, RefreshIcon, StarIcon, TrashIcon } from "@/components/Icons";
+import { pageDuRang } from "@/components/Pagination";
 import { LetterSheet } from "@/components/LetterSheet";
 import { SCAN_LU, signalerScans } from "@/components/LecteurScans";
 import { toPng, uploadForm } from "@/components/upload";
 import { decouperCourrier } from "@/lib/demo";
 import { GENRES_MODELE } from "@/lib/style";
 import type { Genre, GenreModele, Signe } from "@/lib/types";
+
+type Voisins = { precedent: string | null; suivant: string | null; rang: number; total: number };
 
 type Champ = "type" | "objet" | "entete" | "enteteDroite" | "refs" | "lieu" | "destinataire" | "appel" | "politesse" | "signature" | "ampliation" | "pied" | "police" | "style";
 
@@ -32,6 +35,7 @@ export default function SignePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [signe, setSigne] = useState<Signe | null>(null);
+  const [voisins, setVoisins] = useState<Voisins | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [onglet, setOnglet] = useState<"apercu" | "reglages" | "texte">("apercu");
   const [saved, setSaved] = useState(true);
@@ -45,7 +49,11 @@ export default function SignePage() {
     const res = await fetch(`/api/signes/${id}`);
     if (res.status === 404) return setNotFound(true);
     if (!res.ok) return;
-    setSigne(((await res.json()) as { signe: Signe }).signe);
+    const d = (await res.json()) as { signe: Signe; voisins: Voisins | null };
+    setSigne(d.signe);
+    setVoisins(d.voisins);
+    // La liste des modèles rouvrira à la page de ce modèle.
+    if (d.voisins) pageDuRang("modeles", d.voisins.rang);
   }, [id]);
 
   useEffect(() => {
@@ -132,17 +140,49 @@ export default function SignePage() {
     );
   if (!signe) return <p className="muted" style={{ marginTop: 32 }}>Chargement…</p>;
 
+  /** Passe à un autre modèle, après avoir enregistré les changements en cours. */
+  async function aller(autre: string | null) {
+    if (!autre) return;
+    await flush();
+    setConfirmDelete(false);
+    router.push(`/signes/${autre}`);
+  }
+
   const logoUrl = signe.hasLogo ? `/api/signes/${id}/image?kind=logo&v=${version}` : null;
   const signatureUrl = signe.hasSignatureImg ? `/api/signes/${id}/image?kind=signature&v=${version}` : null;
   // Le corps du courrier d'origine, tel qu'il a été découpé (un acte garde ses lignes de formulaire).
-  const corpsLu = signe.texte ? decouperCourrier(signe.texte).corps.join("\n\n") : "";
+  const paragraphes = signe.texte ? decouperCourrier(signe.texte).corps : [];
+  const corpsLu = [...paragraphes.slice(0, 15), ...(paragraphes.length > 15 ? ["[…]"] : [])].join("\n\n");
 
   return (
     <div className="editor">
       <div className="note-topbar">
-        <Link href="/signes" className="icon-btn" aria-label="Retour">
-          <BackIcon />
+        <Link href="/signes" className="btn btn-sm" title="Revenir à la liste des modèles, à la page de ce modèle" onClick={() => flush()}>
+          <BackIcon size={15} /> Retour aux modèles
         </Link>
+        {voisins && voisins.total > 1 && (
+          <div className="modele-nav" role="group" aria-label="Passer à un autre modèle">
+            <button
+              className="btn btn-sm"
+              disabled={!voisins.precedent}
+              onClick={() => aller(voisins.precedent)}
+              title="Modèle précédent dans la liste (plus récent)"
+            >
+              ‹ Précédent
+            </button>
+            <span className="small muted">
+              {voisins.rang.toLocaleString("fr-FR")} sur {voisins.total.toLocaleString("fr-FR")}
+            </span>
+            <button
+              className="btn btn-sm"
+              disabled={!voisins.suivant}
+              onClick={() => aller(voisins.suivant)}
+              title="Modèle suivant dans la liste (plus ancien)"
+            >
+              Suivant ›
+            </button>
+          </div>
+        )}
         <div className="editor-title">
           <span className="small muted">{signe.nomFichier}</span>
           <strong>{signe.objet || signe.nomFichier}</strong>

@@ -105,3 +105,45 @@ export function sansDebris(texte: string): string {
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
+
+/**
+ * Un paragraphe du corps d'un courrier qui n'est pas du texte : reste d'un tableau annexé (montants séparés
+ * par des « | »), suite de chiffres, filigrane du papier, débris de lecture (« sis um oo », « oe ojo ooeo »).
+ * Une phrase d'un courrier contient des mots du français ; une liste de montants (« Ligne 6221 : 1 500 000
+ * FCFA ») garde ses mots et reste en place.
+ */
+export function paragrapheParasite(paragraphe: string): boolean {
+  const p = paragraphe.trim();
+  if (!p) return true;
+  // Filigrane du papier officiel, mention imprimée.
+  if ((p.match(/r[ée]publique\s+(?:de\s+)?c[ôo]te/giu) ?? []).length >= 2 || /^REPRODUCTION\s+INTERDITE/i.test(p)) return true;
+  const jetons = p
+    // « 15 000 000 » est un seul nombre.
+    .replace(/(\d)[\s ](?=\d{3}\b)/g, "$1")
+    .split(/\s+/)
+    .map((j) => j.replace(/^[«"“(\[]+|[»"”)\].,;:!?…]+$/g, ""))
+    .filter((j) => /[\p{L}\d]/u.test(j));
+  // Bordures de tableau et signes qu'un courrier n'emploie pas, en nombre (un « I| » pour « Il » dans une
+  // phrase ne suffit pas).
+  // Un trait suivi de signes : bas d'une page du scan.
+  if (/^[_\-–—=.]{5,}\s*\S/.test(p)) return true;
+  const signes = (p.match(/[|©®#{}<>=~^]/g) ?? []).length;
+  if (signes >= 3 && signes > 0.08 * jetons.length) return true;
+  const lettres = (p.match(/\p{L}/gu) ?? []).length;
+  // Un mot isolé sans ponctuation (« nie », « ALIQHALNI », « 2282 »).
+  if (lettres < 6 || (jetons.length < 2 && !/[.:;!?]$/.test(p))) return true;
+  const sansAccent = (j: string) => j.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
+  const outil = (j: string) => j.split(/['’]/).some((m) => MOTS_OUTILS.has(sansAccent(m)));
+  const nombre = (j: string) => /\d/.test(j);
+  const mot = (j: string) => /^[\p{L}'’-]{3,}$/u.test(j) && VOYELLE.test(j) && /[^aeiouyàâäéèêëîïôöùûüÿœæ'’-]/i.test(j);
+  const nombres = jetons.filter(nombre).length;
+  const mots = jetons.filter(mot).length;
+  // Surtout des chiffres, presque sans mots : ligne de tableau ou débris (« 19 miel 5 », « 212 8/8 N pas »).
+  if (nombres >= 0.5 * jetons.length && mots < 3) return true;
+  // Des mots plausibles, des mots-outils ou des nombres : au moins six éléments sur dix.
+  const valables = jetons.filter((j) => mot(j) || outil(j) || nombre(j)).length;
+  if (valables < 0.6 * jetons.length) return true;
+  // Une phrase un peu longue contient des mots-outils (« de », « la », « vous »…), sauf une liste de montants.
+  const outils = jetons.filter(outil).length;
+  return jetons.length >= 8 && outils < 0.08 * jetons.length && nombres < 0.25 * jetons.length;
+}

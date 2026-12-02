@@ -20,7 +20,16 @@ import {
   updateDossier,
   updateSigne,
 } from "./db";
-import { analyserDossierDemo, analyserSigneDemo, decouperCourrier, redigerDemo, retoucherDemo } from "./demo";
+import {
+  analyserDossierDemo,
+  analyserSigneDemo,
+  contientPiedDePage,
+  decouperCourrier,
+  redigerDemo,
+  referenceMalLue,
+  retoucherDemo,
+} from "./demo";
+import { paragrapheParasite } from "./lisibilite";
 import { analyserDossierClaude, analyserSigneClaude, redigerClaude, retoucherClaude, type Block } from "./claude";
 import { docxLogo, docxPied, fileKind, imageMime, readText } from "./extract";
 import { enFile } from "./file-attente";
@@ -150,6 +159,50 @@ export function corrigerModeles059(): { decolles: number; actes: number } {
   }
   setSetting("modeles_059", "1");
   return bilan059;
+}
+
+/**
+ * Une seule fois, au démarrage de la version 0.5.10 : les modèles déjà déposés reçoivent ce que le nouveau
+ * découpage sait lire (destinataire d'un bordereau « DESTINATAIRE : », référence « IMFB/… », ville tirée du
+ * pied de page, objet sans la ligne « OBSERVATIONS » ni le trait, ampliation sans le pied de page ni la page
+ * annexée). Un champ rempli ou corrigé par l'agent n'est pas touché : seuls les champs vides ou visiblement
+ * mal lus sont remplacés.
+ */
+export function corrigerModeles0510(): number {
+  if (getSetting("modeles_0510") === "1") return 0;
+  let n = 0;
+  for (const m of modelesPrets()) {
+    if (m.genre === "acte" || !m.texte.trim()) continue;
+    const b = decouperCourrier(m.texte);
+    const patch: Partial<Signe> = {};
+    if (/^DESTINATAIRES?\s*:/im.test(m.entete) && b.destinataire) {
+      patch.entete = b.entete;
+      if (!m.destinataire.trim()) patch.destinataire = b.destinataire;
+    } else if (!m.destinataire.trim() && b.destinataire) patch.destinataire = b.destinataire;
+    if (referenceMalLue(m.refs) && b.refs && !referenceMalLue(b.refs)) patch.refs = b.refs;
+    if (!m.lieu.trim() && b.lieu) {
+      patch.lieu = b.lieu;
+      patch.dateBlanche = b.dateBlanche;
+    }
+    if (b.objet && m.objet.startsWith(b.objet) && m.objet.length > b.objet.length) patch.objet = b.objet;
+    if (contientPiedDePage(m.ampliation) || contientPiedDePage(m.signature)) {
+      patch.ampliation = b.ampliation;
+      patch.signature = b.signature;
+    }
+    if (!m.pied.trim() && b.pied) patch.pied = b.pied;
+    if (!m.appel.trim() && b.appel) patch.appel = b.appel;
+    if (!m.politesse.trim() && b.politesse) patch.politesse = b.politesse;
+    if (contientPiedDePage(m.resume) || paragrapheParasite(m.resume)) {
+      const resume = analyserSigneDemo(m.texte).resume;
+      if (resume !== m.resume) patch.resume = resume;
+    }
+    if (Object.keys(patch).length) {
+      updateSigne(m.id, patch);
+      n++;
+    }
+  }
+  setSetting("modeles_0510", "1");
+  return n;
 }
 
 /* ───────────── Pièces envoyées à Claude ───────────── */

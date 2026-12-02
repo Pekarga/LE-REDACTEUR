@@ -165,3 +165,139 @@ test("les mots en capitales collés par la lecture sont séparés", () => {
   assert.equal(separerMotsColles("Vu le décret desfinances etdubudget"), "Vu le décret desfinances etdubudget");
   assert.equal(separerMotsColles("N° 0123/MEFB/DGBF/DCB"), "N° 0123/MEFB/DGBF/DCB");
 });
+
+// Bordereau d'envoi scanné, suivi d'un tableau annexé (noms et montants fictifs) et des débris du papier.
+const BORDEREAU_ET_ANNEXE = `MINISTERE DES FINANCES
+ET DU BUDGET
+----------
+Direction Générale du Budget
+et des Finances
+DIRECTION DU CONTROLE
+BUDGETAIRE
+LE DIRECTEUR
+DESTINATAIRE : Monsieur le Président
+de l'Université Fictive
+de Korhogo (UFK)
+IMFB/DGBF/DCB/ha
+
+REPUBLIQUE DE CÔTE D'IVOIRE
+Union - Discipline - Travail
+
+Objet : Correction mesures nouvelles de la masse salariale 2025 de l'Université
+Fictive de Korhogo (UFK)
+OBSERVATIONS : Pour prise en compte
+
+__________
+Plateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75
+
+MINISTERE DES FINANCES ET DU BUDGET )
+
+REPUBLIQUE DE CÔTE D'IVOIRE Union - Discipline - Travail
+
+GLISSEMENT CATEGORIEL
+
+3897190 | 1559699 | 291878 | 145852 | 56380 | 308007 | 2361816
+
+ZORO BI FICTIF | 456957S | 2975618 | 551066 | 275368 | 106445
+
+19 miel 5
+
+REPRODUCTION INTERDITE
+
+fe Côte d'Ivoire République de Côte d'Ivoire République de Côte d'ivoise 1@7, République de Côte d'Ivoire
+
+S oo eo oo oe oo e ooo o e Oo eo o|Jo ojo ojo Oo oo o [æ) ooo oo oo Oo oo OJO/O O O oO o OJOJOJO ojo`;
+
+test("un bordereau suivi d'un tableau annexé : champs remplis, corps limité à la lettre", () => {
+  const b = decouperCourrier(BORDEREAU_ET_ANNEXE);
+  assert.equal(b.genre, "courrier");
+  assert.equal(b.destinataire, "Monsieur le Président\nde l'Université Fictive\nde Korhogo (UFK)");
+  assert.doesNotMatch(b.entete, /DESTINATAIRE|Président/);
+  assert.match(b.entete, /LE DIRECTEUR$/);
+  assert.equal(b.refs, "N° ______/MFB/DGBF/DCB/ha");
+  assert.equal(b.objet, "Correction mesures nouvelles de la masse salariale 2025 de l'Université Fictive de Korhogo (UFK)");
+  assert.deepEqual(b.corps, ["OBSERVATIONS : Pour prise en compte"]);
+  assert.equal(b.pied, "Plateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75");
+  assert.equal(b.lieu, "Abidjan");
+  assert.equal(b.dateBlanche, true);
+});
+
+test("l'ampliation s'arrête au pied de page ; la page annexée qui suit est ignorée", () => {
+  const b = decouperCourrier(`DIRECTION DU CONTROLE BUDGETAIRE
+N° 0412/MFB/DGBF/DCB
+
+Abidjan, le
+
+Objet : Notification des crédits 2024
+
+Monsieur le Président,
+
+J'ai l'honneur de vous notifier les crédits autorisés au titre de l'exercice 2024.
+
+Je vous prie d'agréer, Monsieur le Président, l'assurance de ma considération distinguée.
+
+Ampliation :
+- Contrôleur Budgétaire de l'UFK
+- Agent Comptable de l'UFK
+Plateau - Cité Financière - Tour F - 9e étage
+BPV 20 Abidjan - Tél 27 20 30 52 75 - Email : dcb@budget.gouv.ci
+ayerème tnosacs de Esvotion don Marathon Pradeytantns de
+NOTIFICATION DE CREDITS AUTORISES AUX ETABLISSEMENTS PUBLICS NATIONAUX 2024
+BODEET 2673`);
+  assert.equal(b.ampliation, "- Contrôleur Budgétaire de l'UFK\n- Agent Comptable de l'UFK");
+  assert.equal(b.pied, "Plateau - Cité Financière - Tour F - 9e étage\nBPV 20 Abidjan - Tél 27 20 30 52 75 - Email : dcb@budget.gouv.ci");
+  assert.equal(b.signature, "");
+  assert.deepEqual(b.corps, ["J'ai l'honneur de vous notifier les crédits autorisés au titre de l'exercice 2024."]);
+});
+
+test("les débris du scan sont reconnus ; les phrases d'un courrier, même chiffrées, restent", async () => {
+  const { paragrapheParasite } = await import("../lib/lisibilite.ts");
+  for (const p of [
+    "3897190 | 1559699 | 291878 | 145852 | 56380 | 308007 | 2361816",
+    "19 miel 5",
+    "212 8/8 N pas",
+    "sis um oo",
+    "nie",
+    "ALIQHALNI",
+    "REPRODUCTION INTERDITE",
+    "fe Côte d'Ivoire République de Côte d'Ivoire République de Côte d'ivoise 1@7",
+    "oe ojo ooeo Ui UT Um ui) U_n ui ui Ou jui ui Uijui y vu vu Uri jun Un",
+    "__________ amoazpaigpepanbygndau Ml SNOALP 3305",
+    "0901 9 © om œ| à 210 =m",
+  ]) assert.equal(paragrapheParasite(p), true, p);
+  for (const p of [
+    "Par courrier du 2 mars 2026, vous m'avez transmis votre demande.",
+    "Il en va de même pour le reste.",
+    "Ligne 6221 : 1 500 000 FCFA ; ligne 6222 : 2 000 000 FCFA.",
+    "pour un montant de quinze millions (15 000 000) FCFA.",
+    "I| parait inapproprié d'opérer ce virement de crédits vers une autre nature économique.",
+    "OBSERVATIONS : Pour prise en compte",
+    "Or, un tel virement ne peut être autorisé que par arrêté ministériel.",
+    "Vos instructions m'obligeraient.",
+  ]) assert.equal(paragrapheParasite(p), false, p);
+  // Les paragraphes des courriers fictifs de ces tests ne sont jamais pris pour des débris.
+  for (const t of [ORDRE_DE_MISSION]) for (const p of decouperCourrier(t).corps.join("\n").split("\n")) assert.equal(paragrapheParasite(p) && p.length > 40, false, p);
+});
+
+test("un projet rédigé par le modèle est nettoyé et complété", async () => {
+  const { completer } = await import("../lib/local.ts");
+  const r = completer(
+    {
+      objet: "",
+      vref: "",
+      destinataire: "",
+      appel: "",
+      corps: ["Par courrier du 2 mars 2026, vous m'avez transmis votre demande.", "3897190 | 1559699 | 291878 | 145852", "sis um oo"],
+      politesse: "",
+      pj: [],
+      ampliation: [],
+      remarques: [],
+    },
+    "courrier",
+  );
+  assert.deepEqual(r.corps, ["Par courrier du 2 mars 2026, vous m'avez transmis votre demande."]);
+  assert.equal(r.destinataire, "A\n[à compléter : destinataire]");
+  assert.equal(r.appel, "[à compléter : formule d'appel],");
+  assert.match(r.politesse, /^Je vous prie d'agréer/);
+  assert.equal(r.objet, "[à compléter : objet]");
+});

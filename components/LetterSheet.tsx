@@ -61,7 +61,8 @@ export function LetterSheet(props: {
     <textarea
       className={`sheet-field ${className} ${v[key] ? "" : "is-empty"}`}
       value={v[key]}
-      placeholder={placeholder}
+      // En lecture seule (aperçu d'un modèle), un bloc vide reste vide : pas de texte d'aide grisé.
+      placeholder={readOnly ? "" : placeholder}
       readOnly={readOnly}
       spellCheck
       lang="fr"
@@ -82,7 +83,7 @@ export function LetterSheet(props: {
       <input
         className="sheet-inline sheet-lieu"
         value={v.lieu}
-        placeholder="Ville"
+        placeholder={readOnly ? "" : "Ville"}
         readOnly={readOnly}
         aria-label="Ville"
         onChange={(e) => props.onChange?.("lieu", e.target.value)}
