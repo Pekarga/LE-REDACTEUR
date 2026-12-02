@@ -1,5 +1,5 @@
 import { relireModelesScannes, relireTextesIllisibles, remettreScansEnLecture, travauxInterrompus } from "./db";
-import { corrigerModeles059, corrigerModeles0510, lancerCourrier, lancerDossier, lancerSigne } from "./process";
+import { corrigerModeles059, corrigerModeles0510, corrigerModeles0512, lancerCourrier, lancerDossier, lancerSigne } from "./process";
 import { sauvegardeAuto } from "./sauvegarde";
 
 /**
@@ -27,6 +27,8 @@ export function demarrer(): void {
       }
       const completes = corrigerModeles0510();
       if (completes) console.log(`[démarrage] ${completes} modèle(s) complété(s) par le nouveau découpage`);
+      const fins = corrigerModeles0512();
+      if (fins) console.log(`[démarrage] ${fins} modèle(s) : pied de page, pièces jointes et signature corrigés`);
       const t = travauxInterrompus();
       for (const id of t.dossiers) lancerDossier(id);
       for (const c of t.courriers) lancerCourrier(c.id, c.dossierId);

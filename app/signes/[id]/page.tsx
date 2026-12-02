@@ -151,7 +151,8 @@ export default function SignePage() {
   const logoUrl = signe.hasLogo ? `/api/signes/${id}/image?kind=logo&v=${version}` : null;
   const signatureUrl = signe.hasSignatureImg ? `/api/signes/${id}/image?kind=signature&v=${version}` : null;
   // Le corps du courrier d'origine, tel qu'il a été découpé (un acte garde ses lignes de formulaire).
-  const paragraphes = signe.texte ? decouperCourrier(signe.texte).corps : [];
+  const lu = signe.texte ? decouperCourrier(signe.texte) : null;
+  const paragraphes = lu?.corps ?? [];
   const corpsLu = [...paragraphes.slice(0, 15), ...(paragraphes.length > 15 ? ["[…]"] : [])].join("\n\n");
 
   return (
@@ -277,7 +278,7 @@ export default function SignePage() {
                   date: "",
                   destinataire: signe.destinataire,
                   objet: signe.objet,
-                  pj: "",
+                  pj: lu?.pj ?? "",
                   appel: signe.appel,
                   corps: corpsLu || "[…]",
                   politesse: signe.politesse,

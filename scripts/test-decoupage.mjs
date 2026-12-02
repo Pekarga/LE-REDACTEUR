@@ -15,7 +15,7 @@ registerHooks({
     }
   },
 });
-const { decouperCourrier, analyserSigneDemo } = await import("../lib/demo.ts");
+const { decouperCourrier, analyserSigneDemo, finAcorriger } = await import("../lib/demo.ts");
 const { separerMotsColles } = await import("../lib/ocr-texte.ts");
 
 // Texte tel que la lecture d'un scan le rend : colonne de gauche, colonne de droite, puis le reste.
@@ -300,4 +300,123 @@ test("un projet rédigé par le modèle est nettoyé et complété", async () =>
   assert.equal(r.appel, "[à compléter : formule d'appel],");
   assert.match(r.politesse, /^Je vous prie d'agréer/);
   assert.equal(r.objet, "[à compléter : objet]");
+});
+
+// Fin de courrier commune aux tests suivants (fictive).
+const DEBUT_MISSION = `DIRECTION DU CONTROLE BUDGETAIRE
+N° 0518/MFB/DGBF/DCB
+
+Abidjan, le
+
+Objet : Mission de suivi des établissements publics
+
+Monsieur le Directeur Général,
+
+J'ai l'honneur de vous informer qu'une mission de suivi se rendra dans vos services du 3 au 7 novembre 2025.
+
+`;
+const ADRESSE = "Plateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75";
+const CORPS_MISSION = ["J'ai l'honneur de vous informer qu'une mission de suivi se rendra dans vos services du 3 au 7 novembre 2025."];
+
+test("le pied de page ne garde que l'adresse, sans les débris du scan qui la suivent", () => {
+  const b = decouperCourrier(`${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération distinguée.
+
+__________
+${ADRESSE}
+/ — / —— re - .— ——— T - 7 - - = - -
+Lu 20000 RE Le ie en Peel épaves —__ po ___ __.`);
+  assert.equal(b.pied, ADRESSE);
+  assert.equal(b.signature, "");
+  assert.deepEqual(b.corps, CORPS_MISSION);
+});
+
+test("« PJ. … » reste une pièce jointe ; l'annexe, le numéro de page et l'autre page sont écartés", () => {
+  const b = decouperCourrier(`${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération.
+
+LE DIRECTEUR
+
+PJ. Programme de la mission
+
+PROGRAMME DE LA MISSION DE SUIVI DES ETABLISSEMENTS PUBLICS NATIONAUX
+EQUIPE 1
+KOUAME Fictif, Contrôleur
+YAO Fictif, Chargé d'études
+__________
+${ADRESSE}
+Page 1 sur2
+EQUIPE 4
+N'GUESSAN Fictif, Contrôleur`);
+  assert.equal(b.pj, "Programme de la mission");
+  assert.equal(b.signature, "LE DIRECTEUR");
+  assert.equal(b.pied, ADRESSE);
+  assert.equal(b.ampliation, "");
+  assert.deepEqual(b.corps, CORPS_MISSION);
+});
+
+test("une liste « Pièces-jointes : » à tirets est recollée ; « lateau » redevient « Plateau »", () => {
+  const b = decouperCourrier(`${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération distinguée.
+
+Pièces-jointes :
+- Situation d'exécution des recettes des EPN
+au 30 septembre 2025 ;
+- Tableau des écarts constatés.
+
+lateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75
+Edition du : 13/10/25 - 11:36:39
+Page
+SITUATION D'EXECUTION DES RECETTES - EPN`);
+  assert.equal(b.pj, "Situation d'exécution des recettes des EPN au 30 septembre 2025 ;\nTableau des écarts constatés.");
+  assert.equal(b.signature, "");
+  assert.equal(b.pied, ADRESSE);
+});
+
+test("une liste de pièces sans tirets, une « Amoliation » mal lue et une liste numérotée", () => {
+  const b = decouperCourrier(`${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération distinguée.
+
+P.J :
+Programme de la mission
+Liste des participants
+
+Amoliation :
+Contrôleur Budgétaire de l'UFK`);
+  assert.equal(b.pj, "Programme de la mission\nListe des participants");
+  assert.equal(b.ampliation, "Contrôleur Budgétaire de l'UFK");
+  assert.equal(b.signature, "");
+  const n = decouperCourrier(`${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération distinguée.
+
+Pièces jointes :
+1. Programme de la mission ;
+2. Liste des participants.`);
+  assert.equal(n.pj, "Programme de la mission ;\nListe des participants.");
+});
+
+test("au démarrage, la fin des modèles lus par une version précédente est corrigée, pas ce qu'on a tapé", () => {
+  const texte = `${DEBUT_MISSION}Je vous prie d'agréer, Monsieur le Directeur Général, l'assurance de ma considération.
+
+PJ. Programme de la mission
+
+PROGRAMME DE LA MISSION DE SUIVI DES ETABLISSEMENTS PUBLICS NATIONAUX
+EQUIPE 1
+KOUAME Fictif, Contrôleur
+__________
+${ADRESSE}
+Page 1 sur2
+EQUIPE 4`;
+  const lu = decouperCourrier(texte);
+  // Ce qu'une version précédente avait enregistré.
+  const ancien = {
+    texte,
+    signature: "PJ. Programme de la mission\nPROGRAMME DE LA MISSION DE SUIVI DES ETABLISSEMENTS PUBLICS NATIONAUX\nEQUIPE 1",
+    ampliation: "",
+    pied: `${ADRESSE}\nPage 1 sur2\nEQUIPE 4`,
+  };
+  assert.deepEqual(finAcorriger(ancien, lu), { signature: "", pied: ADRESSE });
+  // « lateau » rogné : le pied est remis d'aplomb.
+  const rogne = ADRESSE.replace(/^P/, "");
+  assert.deepEqual(finAcorriger({ texte: texte.replace(ADRESSE, rogne), signature: "", ampliation: "", pied: rogne }, lu), { pied: ADRESSE });
+  // Une signature et un pied tapés à la main, absents du scan, restent tels quels.
+  assert.deepEqual(finAcorriger({ texte, signature: "Le Directeur\nP.O. Le Sous-Directeur", ampliation: "", pied: `${ADRESSE}\nSite : budget.gouv.ci` }, lu), {});
+  assert.deepEqual(finAcorriger({ texte, signature: "", ampliation: "", pied: `${ADRESSE}\nDirection du Contrôle Budgétaire` }, lu), {});
+  // Déjà propre : rien à faire.
+  assert.deepEqual(finAcorriger({ texte, signature: lu.signature, ampliation: lu.ampliation, pied: lu.pied }, lu), {});
 });

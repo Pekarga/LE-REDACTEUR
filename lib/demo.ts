@@ -23,11 +23,16 @@ const CIVILITE_RE = /^(Madame|Monsieur|Mme|M\.|Mlle|Ma[îi]tre|Docteur|Mesdames|
 const REPUBLIQUE_RE = /^R[ÉE]PUBLIQUE\b/i;
 const DEVISE_RE = /(union|discipline|travail|fraternit|libert|[ée]galit|unit[ée]|progr[èe]s|justice|paix)/i;
 const SEPARATEUR_RE = /^[-_—–=*.\s]{3,}$/;
-const AMPLIATION_RE = /^(ampliations?|copies?(?:\s+[àa])?|destinataires? en copie)\s*:?\s*(.*)$/i;
+// « Ampliation », même mal lu (« Amoliation », « Amplation »).
+const AMPLIATION_RE = /^(a(?:m|rn)[a-z]{1,2}iations?|amplations?|copies?(?:\s+[àa])?|destinataires? en copie)\s*:?\s*(.*)$/i;
 /** « DESTINATAIRE : Monsieur le Président… » (bordereau d'envoi, soit-transmis). */
 const DESTINATAIRE_RE = /^DESTINATAIRES?\s*:\s*(.*)$/i;
 /** Pied de page : adresse, boîte postale, téléphone, courriel de la direction. */
 const PIED_RE = /(Cit[ée]\s+Financi[èe]re|\bB\.?\s?P\.?\s?V?\s?\d{1,4}\b|\bT[ée]l\s*[.:]|\bFax\s*[.:]|\bE-?mail\s*:|\bCourriel\s*:|www\.|@[\w-]+\.\s?[a-z]{2,})/i;
+/** Mention des pièces jointes : « PJ. Programme de la mission », « P.J : 2 », « Pièces-jointes : ». */
+const PJ_RE = /^(?:p\.?\s?j\b\.?|pi[èe]ces?[\s-]+jointes?\b)\s*[:.]?\s*(.*)$/i;
+// Le tiret ou le numéro d'un élément de liste (« - », « • », « 1. », « 2) »).
+const PUCE_RE = /^(?:[-•–*]|\d{1,2}\s?[.)-])\s*(?=\S)/;
 /** Libellé en capitales d'un formulaire : « OBSERVATIONS : », « NOMBRE DE PIECES : ». */
 const LIBELLE_CAPITALES_RE = /^\p{Lu}{3,}[\p{Lu}\s'’]*\s?:/u;
 /** Villes reconnues dans le pied de page, quand le courrier n'a pas de ligne « Abidjan, le ». */
@@ -39,9 +44,60 @@ export function contientPiedDePage(bloc: string): boolean {
   return bloc.split("\n").some((l) => PIED_RE.test(l));
 }
 
+/** Une ligne qui peut appartenir à la signature tapée : courte, sans « : » final, ni mention de pièce jointe,
+ *  ni élément de liste, ni débris du scan (« P.O. », « P.I. » restent). */
+function ligneSignature(l: string): boolean {
+  return (
+    l.length <= 60 &&
+    !/:$/.test(l) &&
+    !PJ_RE.test(l) &&
+    !PUCE_RE.test(l) &&
+    !PIED_RE.test(l) &&
+    (/^P\s?[./]\s?[OI]\.?$/i.test(l) || !paragrapheParasite(l))
+  );
+}
+
+type FinDeCourrier = { signature: string; ampliation: string; pied: string };
+
+/**
+ * La fin d'un modèle lue par une version précédente : pied de page suivi des débris du scan ou d'une page
+ * annexée, « lateau » rogné, mention « PJ. … » ou annexe prise pour la signature. Rend les champs à remplacer
+ * par la lecture actuelle `lu`. Seules les lignes venues du scan sont en cause : un champ où l'on a tapé
+ * autre chose n'est pas touché.
+ */
+export function finAcorriger(m: FinDeCourrier & { texte: string }, lu: FinDeCourrier): Partial<FinDeCourrier> {
+  const lignes = (s: string) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  const duScan = (l: string) => m.texte.includes(l);
+  const patch: Partial<FinDeCourrier> = {};
+
+  const piedLu = lignes(m.pied);
+  const piedNouveau = lignes(lu.pied);
+  const enTrop = piedLu.filter((l) => !piedNouveau.includes(lignePied(l)));
+  const rogne = piedLu.some((l) => lignePied(l) !== l);
+  if (
+    (enTrop.length || rogne) &&
+    piedLu.some((l) => piedNouveau.includes(lignePied(l))) &&
+    enTrop.every((l) => duScan(l) && !PIED_RE.test(l))
+  )
+    patch.pied = lu.pied;
+
+  if (lignes(m.signature).some((l) => !ligneSignature(l) && duScan(l)) && m.signature.trim() !== lu.signature.trim()) {
+    patch.signature = lu.signature;
+    if (!m.ampliation.trim() && lu.ampliation) patch.ampliation = lu.ampliation;
+  }
+  if (lignes(m.ampliation).some((l) => PJ_RE.test(l) && duScan(l)) && m.ampliation.trim() !== lu.ampliation.trim())
+    patch.ampliation = lu.ampliation;
+  return patch;
+}
+
 /** Une référence dont le début a été mal lu (« IMFB/DGBF/DCB/ha »). */
 export function referenceMalLue(refs: string): boolean {
   return /^(?:[I|l]|\/)\s?M[A-Z]{1,5}\s?\/\s?[A-Z]{2,}/m.test(refs);
+}
+
+/** Une ligne d'adresse du pied de page, au début parfois rogné par le scan (« lateau — Cité Financière… »). */
+function lignePied(l: string): string {
+  return l.replace(/^([a-zé]{2,6})(?=\s*[—–-]\s*Cit[ée]\s+Financi)/i, (m) => ("plateau".endsWith(m.toLowerCase()) ? "Plateau" : m));
 }
 
 /** « IMFB/DGBF/DCB/ha » : le numéro tamponné a été effacé et la barre lue « I ». */
@@ -228,7 +284,7 @@ export function decouperCourrier(text: string) {
       ? -1
       : trimmed.findIndex((l, i) => i >= bodyStart && (PIED_RE.test(l) || (SEPARATEUR_RE.test(l) && PIED_RE.test(trimmed[i + 1] ?? trimmed[i + 2] ?? ""))));
   const bodyEnd = politesseIdx >= 0 ? politesseIdx : piedIdx >= 0 ? piedIdx : trimmed.length;
-  const pj = trimmed.find((l) => /^(p\.\s?j\.?|pi[èe]ces? jointes?)\s*:/i.test(l))?.replace(/^[^:]*:\s*/, "") ?? "";
+  let pj = trimmed.slice(bodyStart).find((l) => PJ_RE.test(l))?.match(PJ_RE)?.[1] ?? "";
   // L'en-tête répété en haut d'une page suivante, le pied de page, les filigranes et les débris du scan ne
   // font pas partie du corps.
   const enteteLu = cle([...left, ...right, ...refs].join(" "));
@@ -243,7 +299,7 @@ export function decouperCourrier(text: string) {
     .join("\n")
     .split(/\n\s*\n/)
     .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
-    .filter((p) => p && !/^(p\.\s?j\.?|pi[èe]ces? jointes?)\s*:/i.test(p) && !horsCorps(p));
+    .filter((p) => p && !PJ_RE.test(p) && !horsCorps(p));
 
   // ── Politesse, signature tapée, ampliation. On s'arrête si l'en-tête se répète (deuxième courrier du fichier).
   let politesse = "";
@@ -262,36 +318,72 @@ export function decouperCourrier(text: string) {
       if (/\.\s*$/.test(trimmed[k])) break;
     }
     politesse = pol.join(" ");
-    let inAmpliation = false;
-    let inPied = false;
+    // Après la formule de politesse : signature tapée, pièces jointes, ampliation, pied de page. Ce qui suit
+    // la liste des pièces jointes, ou le pied de page, est une pièce annexée (programme, tableau) : ignoré.
+    let zone: "signature" | "pj" | "ampliation" | "annexe" | "pied" = "signature";
+    const pjLignes: string[] = [];
+    let listePj = false;
+    let tirets = false;
     for (k = k + 1; k < trimmed.length; k++) {
       const l = trimmed[k];
-      if (!l) continue;
-      if (l === first) break;
-      // Un trait après la formule de politesse : ce qui suit est le pied de page (texte lu sur un scan).
-      if (SEPARATEUR_RE.test(l)) {
-        inPied = true;
+      if (!l) {
+        if (zone === "pj" && pjLignes.length) zone = "annexe";
+        if (zone === "signature" && signature.length) zone = "annexe";
         continue;
       }
-      // L'adresse de la direction (« Plateau - Cité Financière… », « BP V 20 Abidjan - Tél… ») est le pied de
-      // page, même sans trait au-dessus.
-      if (PIED_RE.test(l)) inPied = true;
-      if (inPied) {
-        // Après le pied de page vient une autre page du scan (pièce annexée) : le courrier est fini.
-        if (pied.length && !PIED_RE.test(l)) break;
-        if (pied.length < 4) pied.push(l);
+      if (l === first) break;
+      if (SEPARATEUR_RE.test(l)) {
+        zone = "pied";
+        continue;
+      }
+      if (PIED_RE.test(l)) zone = "pied";
+      if (zone === "pied") {
+        // Seule l'adresse de la direction est gardée ; numéro de page, date d'édition et titre d'une annexe
+        // ne le sont pas, et après l'adresse vient une autre page du scan.
+        if (PIED_RE.test(l)) {
+          if (pied.length < 4) pied.push(lignePied(l));
+          continue;
+        }
+        if (pied.length) break;
         continue;
       }
       const amp = l.match(AMPLIATION_RE);
       if (amp) {
-        inAmpliation = true;
+        zone = "ampliation";
         if (amp[2]) ampliation.push(amp[2]);
         continue;
       }
-      if (inAmpliation) {
+      const mentionPj = l.match(PJ_RE);
+      if (mentionPj) {
+        zone = "pj";
+        listePj = !mentionPj[1];
+        if (mentionPj[1]) pjLignes.push(mentionPj[1]);
+        continue;
+      }
+      if (zone === "pj") {
+        // Une liste à tirets (ou numérotée) : une pièce par tiret, la ligne suivante d'une pièce trop longue
+        // s'y recolle. Sans tirets : une pièce par ligne courte. Le reste est la pièce elle-même, annexée.
+        const prec = pjLignes[pjLignes.length - 1];
+        if (PUCE_RE.test(l)) {
+          listePj = true;
+          tirets = true;
+          pjLignes.push(l.replace(PUCE_RE, ""));
+        } else if (listePj && tirets && prec !== undefined && !/[.;]$/.test(prec)) pjLignes[pjLignes.length - 1] = `${prec} ${l}`;
+        else if (listePj && !tirets && pjLignes.length < 8 && l.length <= 90 && !paragrapheParasite(l)) pjLignes.push(l);
+        else zone = "annexe";
+        continue;
+      }
+      if (zone === "ampliation") {
         if (ampliation.length < 8) ampliation.push(l);
-      } else if (signature.length < 5) signature.push(l);
+        continue;
+      }
+      if (zone === "signature" && signature.length < 4 && ligneSignature(l)) {
+        signature.push(l);
+        continue;
+      }
+      if (zone === "signature") zone = "annexe";
     }
+    if (pjLignes.length) pj = pjLignes.map((p) => p.replace(/\s+/g, " ").trim()).join("\n");
   }
 
   // Sans formule de politesse : le pied de page qui ferme le courrier.
@@ -300,7 +392,7 @@ export function decouperCourrier(text: string) {
       const l = trimmed[k];
       if (!l || SEPARATEUR_RE.test(l)) continue;
       if (!PIED_RE.test(l)) break;
-      pied.push(l);
+      pied.push(lignePied(l));
     }
   }
   // Sans « Abidjan, le » (date tamponnée, bordereau) : la ville de l'adresse du pied de page.
@@ -453,16 +545,22 @@ function decouperActe(raw: string[], trimmed: string[], titreIdx: number) {
       continue;
     }
     if (PIED_RE.test(l)) zone = "pied";
-    // Après le pied de page : une autre page du scan.
-    if (zone === "pied" && pied.length && !PIED_RE.test(l)) break;
+    if (zone === "pied") {
+      // Seule l'adresse est gardée ; après elle vient une autre page du scan.
+      if (PIED_RE.test(l)) {
+        if (pied.length < 4) pied.push(lignePied(l));
+        continue;
+      }
+      if (pied.length) break;
+      continue;
+    }
     const amp = l.match(AMPLIATION_RE);
-    if (amp && zone !== "pied") {
+    if (amp) {
       zone = "ampliation";
       if (amp[2]) ampliation.push(amp[2]);
       continue;
     }
-    if (zone === "pied" && pied.length < 4) pied.push(l);
-    else if (zone === "ampliation" && ampliation.length < 8) ampliation.push(l);
+    if (zone === "ampliation" && ampliation.length < 8) ampliation.push(l);
     else if (zone === "signature" && signature.length < 5) signature.push(l);
   }
 
