@@ -247,7 +247,7 @@ export default function DossierPage() {
 
   return (
     <div className="dossier">
-      <div className="note-topbar">
+      <div className="note-topbar barre-fixe">
         <Link href="/" className="icon-btn" aria-label="Retour aux dossiers">
           <BackIcon />
         </Link>

@@ -248,6 +248,12 @@ label.form-row, .form-grid .form-row { flex-direction: column; gap: 4px; }
 .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: #fff; color: var(--ink-2); font-weight: 600; }
 .tag-mini { font-size: 0.7rem; padding: 1px 8px; }
 .note-topbar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
+/* Barre fixée en haut de la zone de travail : retour, précédent, suivant et actions restent à portée pendant le
+   défilement du modèle ou du dossier (top négatif : la marge haute de la zone est recouverte). */
+.note-topbar.barre-fixe {
+  position: sticky; top: -16px; z-index: 30; background: var(--paper);
+  margin: -16px -18px 10px; padding: 12px 18px 10px; border-bottom: 1px solid var(--line);
+}
 .note-meta { color: var(--ink-3); font-size: 0.88rem; margin: 0 0 8px 48px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .title-input { flex: 1; min-width: 200px; font-size: 1.45rem; font-weight: 700; color: var(--navy); line-height: 1.25; border: 0; background: transparent; padding: 2px 0; outline: none; border-bottom: 2px solid transparent; }
 .title-input:focus { border-bottom-color: var(--red); }

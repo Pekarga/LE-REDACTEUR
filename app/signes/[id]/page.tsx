@@ -156,7 +156,7 @@ export default function SignePage() {
 
   return (
     <div className="editor">
-      <div className="note-topbar">
+      <div className="note-topbar barre-fixe">
         <Link href="/signes" className="btn btn-sm" title="Revenir à la liste des modèles, à la page de ce modèle" onClick={() => flush()}>
           <BackIcon size={15} /> Retour aux modèles
         </Link>
