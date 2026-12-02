@@ -420,3 +420,88 @@ EQUIPE 4`;
   // Déjà propre : rien à faire.
   assert.deepEqual(finAcorriger({ texte, signature: lu.signature, ampliation: lu.ampliation, pied: lu.pied }, lu), {});
 });
+
+// Bordereau dont le tableau annexé (montants fictifs) vient avant le pied de page.
+const BORDEREAU_TABLEAU = `MINISTERE DES FINANCES
+ET DU BUDGET
+----------
+Direction Générale du Budget
+et des Finances
+DIRECTION DU CONTROLE
+BUDGETAIRE
+LE DIRECTEUR
+DESTINATAIRE : Monsieur le Président
+de l'Université Fictive
+de Korhogo (UFK)
+IMFB/DGBF/DCB/ha
+
+REPUBLIQUE DE CÔTE D'IVOIRE
+Union - Discipline - Travail
+
+Objet : Correction mesures nouvelles de la masse salariale 2025 de l'Université
+Fictive de Korhogo (UFK)
+
+OBSERVATIONS : Pour prise en compte
+
+UNION - DISCIPLINE - TRAVAIL À
+
+MINISTERE DES FINANCES ET DU BUDGET
+
+MASSE SALARIALE 2025 (UFK) : MESURES NOUVELLES
+
+TRANSFERT SOLDE
+
+Nombre d'agents Montant
+
+Transfert Solde 2025
+
+II- AVANCEMENT INDICIAIRE
+
+Nombre d'agents Montant 5 1 239 086
+
+Catégorie CATEGORIE A
+
+PRIME EXCEPTIONNELLE DE FIN D'ANNEE 2025
+
+Prime ADO
+
+TOTAL GENERAL DES MESURES NOUVELLES : 29 228 683 FCFA
+
+Plateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75`;
+
+test("un bordereau suivi de son tableau : le corps s'arrête après « OBSERVATIONS : … »", () => {
+  const b = decouperCourrier(BORDEREAU_TABLEAU);
+  assert.deepEqual(b.corps, ["OBSERVATIONS : Pour prise en compte"]);
+  assert.equal(b.pied, "Plateau — Cité Financière — Tour F- 9ème Etage — BP V 57 Abidjan - Tél : 27 20 30 52 75");
+  // Sans ligne vide entre « OBSERVATIONS » et la page annexée.
+  const serre = decouperCourrier(BORDEREAU_TABLEAU.replace("Pour prise en compte\n\n", "Pour prise en compte\n"));
+  assert.deepEqual(serre.corps, ["OBSERVATIONS : Pour prise en compte"]);
+  // Un soit-transmis sans « OBSERVATIONS » : le corps s'arrête à l'en-tête de la page annexée.
+  const st = decouperCourrier(
+    BORDEREAU_TABLEAU.replace("OBSERVATIONS : Pour prise en compte", "Transmis pour attribution et suite à donner."),
+  );
+  assert.deepEqual(st.corps, ["Transmis pour attribution et suite à donner."]);
+});
+
+test("une formule d'appel mal lue n'est plus collée à l'objet", () => {
+  const b = decouperCourrier(`DIRECTION DU CONTROLE BUDGETAIRE
+N° 0233/MFB/DGBF/DCB
+
+Abidjan, le
+
+A
+Madame la Directrice
+du Fonds Fictif
+
+Objet : Votre demande de modification
+du budget 2024
+
+Madame la Dir<-ctrïcé.
+
+Par courrier du 2 mars 2026, vous m'avez transmis votre demande.
+
+Je vous prie d'agréer, Madame la Directrice, l'expression de ma considération distinguée.`);
+  assert.equal(b.objet, "Votre demande de modification du budget 2024");
+  assert.equal(b.appel, "Madame la Directrice,");
+  assert.deepEqual(b.corps, ["Par courrier du 2 mars 2026, vous m'avez transmis votre demande."]);
+});

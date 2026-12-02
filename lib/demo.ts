@@ -31,6 +31,17 @@ const DESTINATAIRE_RE = /^DESTINATAIRES?\s*:\s*(.*)$/i;
 const PIED_RE = /(Cit[ée]\s+Financi[èe]re|\bB\.?\s?P\.?\s?V?\s?\d{1,4}\b|\bT[ée]l\s*[.:]|\bFax\s*[.:]|\bE-?mail\s*:|\bCourriel\s*:|www\.|@[\w-]+\.\s?[a-z]{2,})/i;
 /** Mention des pièces jointes : « PJ. Programme de la mission », « P.J : 2 », « Pièces-jointes : ». */
 const PJ_RE = /^(?:p\.?\s?j\b\.?|pi[èe]ces?[\s-]+jointes?\b)\s*[:.]?\s*(.*)$/i;
+// La devise nationale, en tête de chaque page officielle (« Union - Discipline - Travail »).
+const DEVISE_IVOIRIENNE_RE = /^UNION\s*[-–—]\s*DISCIPLINE\b/i;
+// La ligne qui clôt un bordereau ou un soit-transmis.
+const OBSERVATIONS_RE = /^OBSERVATIONS?\s*:/i;
+/** Le haut d'une nouvelle page officielle : devise, « REPUBLIQUE DE COTE D'IVOIRE », « MINISTERE DES … » en capitales. */
+function enteteDePage(l: string): boolean {
+  return (
+    l.length < 90 &&
+    (DEVISE_IVOIRIENNE_RE.test(l) || (l === l.toUpperCase() && /^(R[ÉE]PUBLIQUE\s+DE\s+C[ÔO]TE|MINIST[ÈE]RE\s+(DE|DU|DES)\b)/.test(l)))
+  );
+}
 // Le tiret ou le numéro d'un élément de liste (« - », « • », « 1. », « 2) »).
 const PUCE_RE = /^(?:[-•–*]|\d{1,2}\s?[.)-])\s*(?=\S)/;
 /** Libellé en capitales d'un formulaire : « OBSERVATIONS : », « NOMBRE DE PIECES : ». */
@@ -256,11 +267,17 @@ export function decouperCourrier(text: string) {
   if (objetIdx >= 0) {
     const parts = [trimmed[objetIdx].replace(/^objet\s*:\s*/i, "")];
     let j = objetIdx + 1;
+    let blanc = false;
     for (; j < trimmed.length && j < objetIdx + 6; j++) {
       const l = trimmed[j];
-      if (!l) continue;
+      if (!l) {
+        blanc = true;
+        continue;
+      }
       if (
         APPEL_RE.test(l) ||
+        // Après une ligne vide, une phrase complète est le corps d'un bordereau, pas la suite de l'objet.
+        (blanc && /^[A-ZÀ-Ý]/.test(l) && /\.$/.test(l)) ||
         l.length > 70 ||
         /[.:]$/.test(parts[parts.length - 1]) ||
         /^(p\.\s?j|r[ée]f)/i.test(l) ||
@@ -274,16 +291,53 @@ export function decouperCourrier(text: string) {
     objet = parts.join(" ").replace(/\s+/g, " ").trim();
     if (appelIdx < 0) bodyStart = j;
   }
+  // Une formule d'appel mal lue (« Madame la Div<-striéé. ») : la première ligne courte après l'objet. Lue de
+  // travers, elle est refaite d'après le destinataire.
+  let appel = appelIdx >= 0 ? trimmed[appelIdx] : "";
+  if (appelIdx < 0 && objetIdx >= 0) {
+    let k = bodyStart;
+    while (k < trimmed.length && !trimmed[k]) k++;
+    const l = trimmed[k] ?? "";
+    if (/^(Madame|Monsieur|Mesdames|Messieurs)\b/.test(l) && l.length <= 45 && /[,.;]$/.test(l) && !POLITESSE_RE.test(l)) {
+      const net = /^[\p{L}' -]+[,.;]$/u.test(l);
+      appel = net ? l.replace(/[.;]$/, ",") : appelDepuisDestinataire(destinataire) || l.replace(/[.;]$/, ",");
+      bodyStart = k + 1;
+    }
+  }
 
   // ── Corps jusqu'à la formule de politesse (ou « Vos instructions m'obligeraient. »).
   const politesseIdx = trimmed.findIndex((l, i) => i >= bodyStart && POLITESSE_RE.test(l));
-  // Sans formule de politesse (bordereau, soit-transmis), le courrier s'arrête à son pied de page : la suite
-  // est une pièce annexée (tableau, état) ou une autre page du scan.
+  // Sans formule de politesse (bordereau, soit-transmis), le courrier s'arrête à son pied de page, après le
+  // paragraphe « OBSERVATIONS : … » qui le clôt, ou à l'en-tête de la page suivante (« UNION - DISCIPLINE -
+  // TRAVAIL », « MINISTERE DES … ») : la suite est une pièce annexée (tableau, état) ou une autre page du scan.
   const piedIdx =
     politesseIdx >= 0
       ? -1
       : trimmed.findIndex((l, i) => i >= bodyStart && (PIED_RE.test(l) || (SEPARATEUR_RE.test(l) && PIED_RE.test(trimmed[i + 1] ?? trimmed[i + 2] ?? ""))));
-  const bodyEnd = politesseIdx >= 0 ? politesseIdx : piedIdx >= 0 ? piedIdx : trimmed.length;
+  let annexeIdx = -1;
+  if (politesseIdx < 0) {
+    let vuCorps = false;
+    for (let i = bodyStart; i < (piedIdx >= 0 ? piedIdx : trimmed.length); i++) {
+      const l = trimmed[i];
+      if (!l) continue;
+      if (enteteDePage(l)) {
+        if (vuCorps) {
+          annexeIdx = i;
+          break;
+        }
+        continue;
+      }
+      if (OBSERVATIONS_RE.test(l)) {
+        let j = i + 1;
+        while (j < trimmed.length && trimmed[j] && !enteteDePage(trimmed[j]) && !PIED_RE.test(trimmed[j]) && !SEPARATEUR_RE.test(trimmed[j])) j++;
+        annexeIdx = j;
+        break;
+      }
+      if (!SEPARATEUR_RE.test(l) && !paragrapheParasite(l)) vuCorps = true;
+    }
+  }
+  const bodyEnd =
+    politesseIdx >= 0 ? politesseIdx : Math.min(...[piedIdx, annexeIdx, trimmed.length].filter((i) => i >= 0));
   let pj = trimmed.slice(bodyStart).find((l) => PJ_RE.test(l))?.match(PJ_RE)?.[1] ?? "";
   // L'en-tête répété en haut d'une page suivante, le pied de page, les filigranes et les débris du scan ne
   // font pas partie du corps.
@@ -292,7 +346,7 @@ export function decouperCourrier(text: string) {
     SEPARATEUR_RE.test(p) ||
     PIED_RE.test(p) ||
     (cle(p).length >= 5 && enteteLu.includes(cle(p))) ||
-    (/^(R[ÉE]PUBLIQUE|MINIST[ÈE]RE)\b/i.test(p) && p.length < 90) ||
+    ((/^(R[ÉE]PUBLIQUE|MINIST[ÈE]RE)\b/i.test(p) || DEVISE_IVOIRIENNE_RE.test(p)) && p.length < 90) ||
     paragrapheParasite(p);
   const corps = trimmed
     .slice(bodyStart, bodyEnd)
@@ -415,7 +469,7 @@ export function decouperCourrier(text: string) {
     destinataire,
     objet,
     pj,
-    appel: appelIdx >= 0 ? trimmed[appelIdx] : "",
+    appel,
     corps,
     politesse,
     signature: signature.join("\n"),

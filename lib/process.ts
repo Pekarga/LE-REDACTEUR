@@ -209,14 +209,21 @@ export function corrigerModeles0510(): number {
 /**
  * Une fois, au démarrage de la 0.5.12 : la fin des modèles déjà déposés. Le pied de page ne garde que
  * l'adresse (ni débris du scan, ni « Page 1 sur 2 », ni page annexée) et la signature ne contient plus la
- * mention « PJ. … », la liste des pièces jointes ou l'annexe. Ce qu'on a tapé soi-même n'est pas touché.
+ * mention « PJ. … », la liste des pièces jointes ou l'annexe ; une formule d'appel mal lue, collée à l'objet,
+ * reprend sa place. Ce qu'on a tapé soi-même n'est pas touché.
  */
 export function corrigerModeles0512(): number {
   if (getSetting("modeles_0512") === "1") return 0;
   let n = 0;
   for (const m of modelesPrets()) {
     if (m.genre === "acte" || !m.texte.trim()) continue;
-    const patch = finAcorriger(m, decouperCourrier(m.texte));
+    const b = decouperCourrier(m.texte);
+    const patch: Partial<Signe> = finAcorriger(m, b);
+    // Une formule d'appel mal lue avait été collée à l'objet.
+    if (b.appel && !m.appel.trim()) {
+      patch.appel = b.appel;
+      if (b.objet && m.objet.startsWith(b.objet) && m.objet.length > b.objet.length) patch.objet = b.objet;
+    }
     if (Object.keys(patch).length) {
       updateSigne(m.id, patch);
       n++;
