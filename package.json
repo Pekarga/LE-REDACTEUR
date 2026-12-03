@@ -1,6 +1,6 @@
 {
   "name": "le-redacteur",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "private": true,
   "description": "Le rédacteur : rédige vos courriers administratifs et vos notes au Directeur dans le style de vos courriers signés.",
   "scripts": {

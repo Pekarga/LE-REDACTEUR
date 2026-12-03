@@ -28,8 +28,16 @@ const SEPARATEUR_RE = /^[-_—–=*.\s]{3,}$/;
 const AMPLIATION_RE = /^(a(?:m|rn)[a-z]{1,2}iations?|amplations?|copies?(?:\s+[àa])?|destinataires? en copie)\s*:?\s*(.*)$/i;
 /** « DESTINATAIRE : Monsieur le Président… » (bordereau d'envoi, soit-transmis). */
 const DESTINATAIRE_RE = /^DESTINATAIRES?\s*:\s*(.*)$/i;
+/** « Adressé à : Monsieur le Contrôleur Financier… » (bordereau de transmission). */
+const ADRESSE_A_RE = /^Adress[ée]e?s?\s+[àa]\s*:?\s*(.*)$/i;
+/** Le titre d'un bordereau : « BORDEREAU DE TRANSMISSION DE PIECES ET DOCUMENTS », « SOIT-TRANSMIS ». */
+const TITRE_BORDEREAU_RE = /^(BORDEREAU|SOIT[- ]TRANSMIS)\b/i;
+/** Le premier visa d'un acte : « Vu la Constitution », lu parfois « Mu - la Constitution ». */
+const VISA_CONSTITUTION_RE = /^[VMN]u\s*[-–:]?\s*la\s+Constitution\b/i;
 /** Pied de page : adresse, boîte postale, téléphone, courriel de la direction. */
 const PIED_RE = /(Cit[ée]\s+Financi[èe]re|\bB\.?\s?P\.?\s?V?\s?\d{1,4}\b|\bT[ée]l\s*[.:]|\bFax\s*[.:]|\bE-?mail\s*:|\bCourriel\s*:|www\.|@[\w-]+\.\s?[a-z]{2,})/i;
+/** Le lieu dans le pied de page, sur sa propre ligne : « Abidjan-Plateau », « Immeuble … - 19ème étage ». */
+const PIED_LIEU_RE = /^(Abidjan\s?[-–]\s?Plateau|Plateau\b|Immeuble\s|Tour\s+\p{Lu}\b|Cocody\b|Treichville\b|Marcory\b|Adjam[ée]\b)/u;
 /** Mention des pièces jointes : « PJ. Programme de la mission », « P.J : 2 », « Pièces-jointes : ». */
 const PJ_RE = /^(?:p\.?\s?j\b\.?|pi[èe]ces?[\s-]+jointes?\b)\s*[:.]?\s*(.*)$/i;
 // La devise nationale, en tête de chaque page officielle (« Union - Discipline - Travail »).
@@ -54,6 +62,20 @@ const VILLES_RE =
 /** Un bloc qui contient l'adresse du pied de page (« Plateau - Cité Financière… », « BP V 20 Abidjan - Tél… »). */
 export function contientPiedDePage(bloc: string): boolean {
   return bloc.split("\n").some((l) => PIED_RE.test(l));
+}
+
+/** Une ligne du pied de page : l'adresse (« Tél : … », « BP V 57 … »), ou le lieu juste à côté d'elle. */
+function estPied(trimmed: string[], k: number): boolean {
+  const l = trimmed[k];
+  if (!l) return false;
+  if (PIED_RE.test(l)) return true;
+  if (l.length > 90 || !PIED_LIEU_RE.test(l)) return false;
+  const voisin = (pas: number) => {
+    let j = k + pas;
+    while (j >= 0 && j < trimmed.length && !trimmed[j]) j += pas;
+    return trimmed[j] ?? "";
+  };
+  return PIED_RE.test(voisin(1)) || PIED_RE.test(voisin(-1));
 }
 
 /** Une ligne qui peut appartenir à la signature tapée : courte, sans « : » final, ni mention de pièce jointe,
@@ -155,6 +177,105 @@ function titreActe(l: string): string {
   const t = l.toUpperCase();
   return ACTES.find(([re]) => re.test(t))?.[1] ?? "";
 }
+/** Le titre d'un bordereau, en capitales. */
+function titreBordereau(l: string): boolean {
+  return TITRE_BORDEREAU_RE.test(l) && enCapitales(l);
+}
+
+/**
+ * La sorte d'une ligne d'en-tête officiel : « REPUBLIQUE DE COTE D'IVOIRE », la devise, « MINISTERE DES … ».
+ * Chaque document officiel en a une de chaque en haut de sa première page.
+ */
+function sorteEntete(l: string): "" | "republique" | "devise" | "ministere" {
+  if (l.length >= 90) return "";
+  if (DEVISE_IVOIRIENNE_RE.test(l)) return "devise";
+  if (l !== l.toUpperCase()) return "";
+  if (/^R[ÉE]PUBLIQUE\s+DE\s+C[ÔO]TE/.test(l)) return "republique";
+  if (/^MINIST[ÈE]RE\s+(DE|DU|DES)\b/.test(l)) return "ministere";
+  return "";
+}
+
+/** Une ligne qui montre que le document a commencé : destinataire, titre, objet, formule d'appel. */
+function ligneDeContenu(l: string): boolean {
+  return (
+    DESTINATAIRE_RE.test(l) ||
+    ADRESSE_A_RE.test(l) ||
+    /^NOTE\s+(A|À)\b/i.test(l) ||
+    /^(A|À)$/.test(l) ||
+    /^objet\s*:/i.test(l) ||
+    APPEL_RE.test(l) ||
+    POLITESSE_RE.test(l) ||
+    titreBordereau(l) ||
+    titreActe(l) !== ""
+  );
+}
+
+/** Le titre d'un acte, même précédé d'un guillemet lu sur le scan (« “ARRETE N°… »). */
+function titreActeLu(l: string): string {
+  return titreActe(l.replace(/^[«“"'‘’]\s*/, ""));
+}
+
+/**
+ * Un fichier qui réunit plusieurs documents (un bordereau, le projet d'arrêté transmis, la lettre de rejet
+ * du contrôleur…) : la ligne où commence le deuxième, ou -1. C'est un en-tête officiel déjà vu en haut du
+ * premier (« REPUBLIQUE DE COTE D'IVOIRE », la devise, « MINISTERE DES … ») qui revient une fois le premier
+ * document commencé, ou, après un courrier, le premier visa d'un acte (« Vu la Constitution »), précédé de
+ * son titre.
+ */
+function debutDocumentSuivant(trimmed: string[]): { fin: number; premierEstActe: boolean } {
+  const vues = new Set<string>();
+  let commence = false;
+  let premierEstActe = false;
+  for (let i = 0; i < trimmed.length; i++) {
+    const l = trimmed[i];
+    if (!l) continue;
+    const sorte = sorteEntete(l);
+    if (sorte) {
+      if (commence && vues.has(sorte)) return { fin: i, premierEstActe };
+      vues.add(sorte);
+      continue;
+    }
+    if (commence && !premierEstActe && VISA_CONSTITUTION_RE.test(l)) {
+      for (let j = Math.max(0, i - 12); j < i; j++) if (titreActeLu(trimmed[j])) return { fin: j, premierEstActe };
+      return { fin: i, premierEstActe };
+    }
+    if (!commence && ligneDeContenu(l)) {
+      commence = true;
+      premierEstActe = titreActe(l) !== "";
+    }
+  }
+  return { fin: -1, premierEstActe };
+}
+
+/**
+ * Où s'arrête le premier document du fichier. Quand il n'a ni objet ni formule d'appel avant le début du
+ * suivant, et que la suite est bien un autre document (objet, formule d'appel, titre, visas), le découpage
+ * ne garde que le premier : sinon l'en-tête avalerait tout jusqu'au premier « Objet : » du fichier.
+ */
+function finPremierDocument(trimmed: string[]): number {
+  const { fin, premierEstActe } = debutDocumentSuivant(trimmed);
+  if (fin <= 0) return trimmed.length;
+  const avant = trimmed.slice(0, fin);
+  const apres = trimmed.slice(fin);
+  if (avant.some((l) => /^objet\s*:/i.test(l) || APPEL_RE.test(l))) return trimmed.length;
+  // Après un acte, son titre peut revenir en haut de chaque page : seul un autre genre de document compte.
+  const autreDocument = apres.some(
+    (l) =>
+      /^objet\s*:/i.test(l) ||
+      APPEL_RE.test(l) ||
+      titreBordereau(l) ||
+      VISA_CONSTITUTION_RE.test(l) ||
+      (!premierEstActe && titreActeLu(l) !== ""),
+  );
+  return autreDocument ? fin : trimmed.length;
+}
+
+/** Le fichier réunit-il plusieurs documents, dont seul le premier sert de modèle ? */
+export function plusieursDocuments(text: string): boolean {
+  const trimmed = text.replace(/\r/g, "").split("\n").map((l) => separerMotsColles(l).trim());
+  return finPremierDocument(trimmed) < trimmed.length;
+}
+
 /** « Fait à Abidjan, le », « Abidjan, le 3 mars 2026 » : la ville et la date d'un acte, en bas de page. */
 const FAIT_A_RE = /^Fait\s*[àa]\s+/i;
 /** Une ligne de formulaire : « Grade : B3 », « Objet de la mission : … ». */
@@ -184,15 +305,30 @@ function colonnes(l: string): [string, string] | null {
 /** Découpe un courrier en blocs : en-tête, références, date, destinataire, objet, appel, corps, politesse, ampliation. */
 export function decouperCourrier(text: string) {
   // Les mots en capitales collés (« DESFINANCES ETDUBUDGET ») sont séparés avant le découpage.
-  const raw = text.replace(/\r/g, "").split("\n").map(separerMotsColles);
+  const tout = text.replace(/\r/g, "").split("\n").map(separerMotsColles);
+  // Un fichier qui réunit plusieurs documents : seul le premier sert de modèle.
+  const fin = finPremierDocument(tout.map((l) => l.trim()));
+  const raw = tout.slice(0, fin);
   const trimmed = raw.map((l) => l.trim());
   const first = trimmed.find(Boolean) ?? "";
   const objetIdx = trimmed.findIndex((l) => /^objet\s*:/i.test(l));
   const appelIdx = trimmed.findIndex((l, i) => (objetIdx < 0 || i > objetIdx) && APPEL_RE.test(l));
+  // Un bordereau sans objet : « BORDEREAU DE TRANSMISSION… », « Adressé à : … », puis la liste des pièces.
+  const bordereauIdx = objetIdx < 0 && appelIdx < 0 ? trimmed.findIndex((l, i) => i < 40 && titreBordereau(l)) : -1;
   // Un acte (ordre de mission, décision…) : un titre en capitales avant tout « Objet : », sans formule d'appel.
-  const titreIdx = appelIdx >= 0 ? -1 : trimmed.findIndex((l, i) => i < 40 && (objetIdx < 0 || i < objetIdx) && titreActe(l) !== "");
+  const titreIdx =
+    appelIdx >= 0
+      ? -1
+      : trimmed.findIndex((l, i) => i < 40 && (objetIdx < 0 || i < objetIdx) && (bordereauIdx < 0 || i < bordereauIdx) && titreActe(l) !== "");
   if (titreIdx >= 0) return decouperActe(raw, trimmed, titreIdx);
-  const headEnd = objetIdx >= 0 ? objetIdx : appelIdx >= 0 ? appelIdx : Math.min(trimmed.length, 30);
+  const headEnd =
+    bordereauIdx >= 0
+      ? finDuDestinataire(trimmed, bordereauIdx)
+      : objetIdx >= 0
+        ? objetIdx
+        : appelIdx >= 0
+          ? appelIdx
+          : Math.min(trimmed.length, 30);
 
   // ── En-tête : lignes non vides avant l'objet, réparties entre les blocs.
   const left: string[] = [];
@@ -205,7 +341,7 @@ export function decouperCourrier(text: string) {
   let mode: "left" | "right" | "dest" = "left";
   for (let i = 0; i < headEnd; i++) {
     const line = trimmed[i];
-    if (!line) continue;
+    if (!line || i === bordereauIdx) continue;
     const cols = colonnes(raw[i].trim());
     const l = cols ? cols[0] : line;
     if (cols && (REPUBLIQUE_RE.test(cols[1]) || DEVISE_RE.test(cols[1]) || SEPARATEUR_RE.test(cols[1]))) {
@@ -223,7 +359,7 @@ export function decouperCourrier(text: string) {
       if (mode === "dest") mode = "left";
       continue;
     }
-    const destinataireLibelle = l.match(DESTINATAIRE_RE);
+    const destinataireLibelle = l.match(DESTINATAIRE_RE) ?? l.match(ADRESSE_A_RE);
     if (destinataireLibelle) {
       mode = "dest";
       if (destinataireLibelle[1]) dest.push(destinataireLibelle[1]);
@@ -314,7 +450,7 @@ export function decouperCourrier(text: string) {
   const piedIdx =
     politesseIdx >= 0
       ? -1
-      : trimmed.findIndex((l, i) => i >= bodyStart && (PIED_RE.test(l) || (SEPARATEUR_RE.test(l) && PIED_RE.test(trimmed[i + 1] ?? trimmed[i + 2] ?? ""))));
+      : trimmed.findIndex((l, i) => i >= bodyStart && (estPied(trimmed, i) || (SEPARATEUR_RE.test(l) && PIED_RE.test(trimmed[i + 1] ?? trimmed[i + 2] ?? ""))));
   let annexeIdx = -1;
   if (politesseIdx < 0) {
     let vuCorps = false;
@@ -337,8 +473,20 @@ export function decouperCourrier(text: string) {
       if (!SEPARATEUR_RE.test(l) && !paragrapheParasite(l)) vuCorps = true;
     }
   }
-  const bodyEnd =
+  let bodyEnd =
     politesseIdx >= 0 ? politesseIdx : Math.min(...[piedIdx, annexeIdx, trimmed.length].filter((i) => i >= 0));
+  // Sans formule de politesse (bordereau) : le titre du signataire, seul en dernière ligne (« LE DIRECTEUR »),
+  // est la signature et non un paragraphe.
+  let signataire = "";
+  if (politesseIdx < 0) {
+    let k = bodyEnd - 1;
+    while (k > bodyStart && !trimmed[k]) k--;
+    const l = trimmed[k] ?? "";
+    if (k > bodyStart && /^(P\s?\/?\s?)?(LE|LA)\s+\p{Lu}{4,}/u.test(l) && enCapitales(l) && l.length <= 60 && !/[:|]/.test(l)) {
+      signataire = l;
+      bodyEnd = k;
+    }
+  }
   let pj = trimmed.slice(bodyStart).find((l) => PJ_RE.test(l))?.match(PJ_RE)?.[1] ?? "";
   // L'en-tête répété en haut d'une page suivante, le pied de page, les filigranes et les débris du scan ne
   // font pas partie du corps.
@@ -358,11 +506,14 @@ export function decouperCourrier(text: string) {
           .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
           .filter((p) => p && !PJ_RE.test(p) && !horsCorps(p)),
   );
+  // Le titre du bordereau ouvre le corps, avant la liste des pièces.
+  if (bordereauIdx >= 0) corps.unshift(trimmed[bordereauIdx]);
 
   // ── Politesse, signature tapée, ampliation. On s'arrête si l'en-tête se répète (deuxième courrier du fichier).
   let politesse = "";
   const signature: string[] = [];
   const ampliation: string[] = [];
+  if (signataire) signature.push(signataire);
   const pied: string[] = [];
   if (politesseIdx >= 0) {
     let k = politesseIdx;
@@ -394,11 +545,11 @@ export function decouperCourrier(text: string) {
         zone = "pied";
         continue;
       }
-      if (PIED_RE.test(l)) zone = "pied";
+      if (estPied(trimmed, k)) zone = "pied";
       if (zone === "pied") {
         // Seule l'adresse de la direction est gardée ; numéro de page, date d'édition et titre d'une annexe
         // ne le sont pas, et après l'adresse vient une autre page du scan.
-        if (PIED_RE.test(l)) {
+        if (estPied(trimmed, k)) {
           if (pied.length < 4) pied.push(lignePied(l));
           continue;
         }
@@ -449,7 +600,7 @@ export function decouperCourrier(text: string) {
     for (let k = piedIdx; k < trimmed.length && pied.length < 4; k++) {
       const l = trimmed[k];
       if (!l || SEPARATEUR_RE.test(l)) continue;
-      if (!PIED_RE.test(l)) break;
+      if (!estPied(trimmed, k)) break;
       pied.push(lignePied(l));
     }
   }
@@ -480,6 +631,34 @@ export function decouperCourrier(text: string) {
     ampliation: ampliation.join("\n"),
     pied: pied.join("\n"),
   };
+}
+
+/**
+ * Un bordereau sans « Objet : » : l'en-tête s'arrête après son titre et le destinataire qui le suit
+ * (« Adressé à : Monsieur le Contrôleur Financier … ABIDJAN ») ; la liste des pièces transmises fait le corps.
+ */
+function finDuDestinataire(trimmed: string[], titreIdx: number): number {
+  let i = titreIdx + 1;
+  while (i < trimmed.length && !trimmed[i]) i++;
+  const l = trimmed[i] ?? "";
+  const libelle = l.match(ADRESSE_A_RE) ?? l.match(DESTINATAIRE_RE);
+  if (!libelle && !/^(A|À)\s*:?$/.test(l) && !CIVILITE_RE.test(l)) return titreIdx + 1;
+  let n = libelle && !libelle[1] ? 0 : 1;
+  for (i++; i < trimmed.length && n < 5; i++) {
+    const s = trimmed[i];
+    if (!s) {
+      if (n) break;
+      continue;
+    }
+    if (s.startsWith("|") || SEPARATEUR_RE.test(s) || PIED_RE.test(s) || /D[ÉE]SIGNATION|NOMBRE\b|N°\s*D['’]ORDRE/i.test(s)) break;
+    n++;
+    // La ville en capitales (« ABIDJAN », « A B I D J A N ») clôt l'adresse.
+    if (VILLES_RE.test(s) && s === s.toUpperCase() && s.replace(/\s/g, "").length <= 20) {
+      i++;
+      break;
+    }
+  }
+  return i;
 }
 
 /**
@@ -602,10 +781,10 @@ function decouperActe(raw: string[], trimmed: string[], titreIdx: number) {
       zone = "pied";
       continue;
     }
-    if (PIED_RE.test(l)) zone = "pied";
+    if (estPied(trimmed, k)) zone = "pied";
     if (zone === "pied") {
       // Seule l'adresse est gardée ; après elle vient une autre page du scan.
-      if (PIED_RE.test(l)) {
+      if (estPied(trimmed, k)) {
         if (pied.length < 4) pied.push(lignePied(l));
         continue;
       }
@@ -720,6 +899,53 @@ export function analyserSigneDemo(text: string) {
     pied: b.pied,
     style,
   };
+}
+
+/** Les types qu'une lecture automatique donne à un modèle (et non ceux tapés dans « Réglages du modèle »). */
+function typeAutomatique(t: string): boolean {
+  return (
+    !t.trim() ||
+    t === "Courrier" ||
+    /^Note (au Directeur|– avis (dé)?favorable)$/.test(t) ||
+    TYPES.some(([, label]) => label === t) ||
+    ACTES.some(([, label]) => label === t)
+  );
+}
+
+type LectureModele = ReturnType<typeof analyserSigneDemo>;
+
+/**
+ * Un modèle déposé avant la 0.6.2, dont le fichier réunit plusieurs documents : les champs à remplacer par la
+ * lecture du premier document seul (`lu`). Seuls les champs faits de lignes du scan (ou vides) sont
+ * remplacés : ce qu'on a tapé soi-même dans « Réglages du modèle » reste tel quel.
+ */
+export function champsARelire(m: LectureModele & { texte: string }, lu: LectureModele): Partial<LectureModele> {
+  const net = (t: string) => t.replace(/\s+/g, " ").trim();
+  const scan = net(m.texte.replace(/\r/g, "").split("\n").map(separerMotsColles).join("\n"));
+  const duScan = (champ: string) =>
+    champ
+      .split("\n")
+      .map(net)
+      .filter(Boolean)
+      .every((l) => scan.includes(l));
+  const patch: Partial<LectureModele> = {};
+  const champs = ["objet", "resume", "entete", "enteteDroite", "refs", "destinataire", "appel", "politesse", "signature", "ampliation", "pied"] as const;
+  for (const k of champs) if (net(m[k]) !== net(lu[k]) && duScan(m[k])) patch[k] = lu[k];
+  if (m.lieu !== lu.lieu && duScan(m.lieu)) {
+    patch.lieu = lu.lieu;
+    patch.dateBlanche = lu.dateBlanche;
+  }
+  // Le genre, le type et les notes de style suivent la lecture, s'ils n'ont pas été retouchés.
+  if (Object.keys(patch).length) {
+    if (m.genre !== lu.genre && duScan(m.entete)) patch.genre = lu.genre;
+    if (m.type !== lu.type && typeAutomatique(m.type)) patch.type = lu.type;
+    const styleAuto = m.style
+      .split(/(?<=\.)\s+/)
+      .filter(Boolean)
+      .every((p) => /^(Tournures relevées :|\d+ paragraphes? d'environ|\d+ tableaux? dans le corps)/.test(p));
+    if (m.style !== lu.style && styleAuto) patch.style = lu.style;
+  }
+  return patch;
 }
 
 const DEMANDE_RE = /(je sollicite|je demande|je souhaite|je vous prie de|je vous serais reconnaissante?|pourriez-vous|pouvez-vous|merci de|je vous saurais gr[ée]|vous demande|solliciter|je me permets|serait-il possible|pour visa|aux fins de|en vue de)/i;

@@ -166,8 +166,9 @@ export function LetterSheet(props: {
 
         {note && field("destinataire", "NOTE A\nMONSIEUR LE DIRECTEUR…", "sheet-note-dest")}
 
-        {!acte && (
-          <div className="sheet-objet">
+        {/* Sans objet (bordereau de transmission), la ligne « Objet : » n'est ni montrée ni imprimée. */}
+        {!acte && (v.objet || !readOnly) && (
+          <div className={`sheet-objet ${v.objet ? "" : "print-hide"}`}>
             <strong>
               <u>Objet</u> :
             </strong>

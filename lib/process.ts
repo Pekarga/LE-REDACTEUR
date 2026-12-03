@@ -23,9 +23,11 @@ import {
 import {
   analyserDossierDemo,
   analyserSigneDemo,
+  champsARelire,
   contientPiedDePage,
   decouperCourrier,
   finAcorriger,
+  plusieursDocuments,
   redigerDemo,
   referenceMalLue,
   retoucherDemo,
@@ -231,6 +233,26 @@ export function corrigerModeles0512(): number {
     }
   }
   setSetting("modeles_0512", "1");
+  return n;
+}
+
+/**
+ * Une fois, au démarrage de la 0.6.2 : les modèles dont le fichier réunit plusieurs documents (un bordereau,
+ * le projet d'arrêté qu'il transmet, la lettre de rejet…) sont relus sur le premier document seul. Avant,
+ * l'en-tête avalait tout jusqu'au premier « Objet : » du fichier. Ce qu'on a tapé soi-même n'est pas touché.
+ */
+export function corrigerModeles062(): number {
+  if (getSetting("modeles_062") === "1") return 0;
+  let n = 0;
+  for (const m of modelesPrets()) {
+    if (!m.texte.trim() || !plusieursDocuments(m.texte)) continue;
+    const patch = champsARelire(m, analyserSigneDemo(m.texte));
+    if (!Object.keys(patch).length) continue;
+    updateSigne(m.id, patch);
+    if (patch.genre === "acte" && m.defaut) retirerDefaut(m.id);
+    n++;
+  }
+  setSetting("modeles_062", "1");
   return n;
 }
 

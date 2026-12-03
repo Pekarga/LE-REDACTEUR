@@ -15,7 +15,7 @@ registerHooks({
     }
   },
 });
-const { decouperCourrier, analyserSigneDemo, finAcorriger } = await import("../lib/demo.ts");
+const { decouperCourrier, analyserSigneDemo, finAcorriger, plusieursDocuments, champsARelire } = await import("../lib/demo.ts");
 const { separerMotsColles } = await import("../lib/ocr-texte.ts");
 
 // Texte tel que la lecture d'un scan le rend : colonne de gauche, colonne de droite, puis le reste.
@@ -504,4 +504,167 @@ Je vous prie d'agréer, Madame la Directrice, l'expression de ma considération 
   assert.equal(b.objet, "Votre demande de modification du budget 2024");
   assert.equal(b.appel, "Madame la Directrice,");
   assert.deepEqual(b.corps, ["Par courrier du 2 mars 2026, vous m'avez transmis votre demande."]);
+});
+
+// Un scan qui réunit trois documents (tout est fictif) : le bordereau de la direction, le projet d'arrêté
+// qu'il transmet, puis la lettre de rejet du contrôleur. Seul le premier sert de modèle.
+const BORDEREAU_SEUL = `MINISTERE DES FINANCES
+ET DU BUDGET
+----------
+DIRECTION GENERALE DU BUDGET
+ET DES FINANCES
+----------
+DIRECTION DU CONTROLE
+BUDGETAIRE
+----------
+LE DIRECTEUR
+N° ______/MFB/DGBF/DCB/xx
+
+REPUBLIQUE DE CÔTE D'IVOIRE
+Union - Discipline - Travail
+
+BORDEREAU DE TRANSMISSION DE PIECES ET DOCUMENTS
+Adressé à :
+Monsieur le Contrôleur Financier
+auprès du Ministère des Finances et du Budget
+ABIDJAN
+
+Projet d'arrêté portant transfert de crédits d'un montant de douze millions (12 000 000) FCFA au profit de l'Office Fictif de la Recherche (OFR). 03 Pour visa
+
+LE DIRECTEUR
+
+Abidjan-Plateau
+Tel : (+225) 27 20 00 00 00
+Immeuble Fictif - 19ème étage
+Fax : (+225) 27 20 00 00 01`;
+
+const PROJET_D_ARRETE = `
+MINISTERE DES FINANCES ET DU BUDGET
+REPUBLIQUE DE COTE D'IVOIRE
+UNION-DISCIPLINE-TRAVAIL
+ARRETE N°/MFB/DGBF/DCB/xx du
+: Portant transfert de crédits d'un montant de douze millions (12 000 000) FCFA au profit de l'Office Fictif de la Recherche (OFR), exercice 2025
+LE MINISTRE DES FINANCES ET DU BUDGET
+Vu la Constitution ;
+Vu la loi organique n°2014-336 du 05 juin 2014 relative aux lois de finances ;
+Vu l'arrêté n°0116/MFB du 31 janvier 2024 portant réforme des procédures ;
+Vu le courrier n°101/MFX/DG du 3 mars 2025 du Directeur Général de l'Office Fictif de la Recherche ;
+Considérant les nécessités de service ;
+ARRETE
+Article 1 : Est autorisé, pour l'exercice 2025, le transfert de crédits d'un montant de douze millions (12 000 000) FCFA.
+Article 2 : Le présent arrêté sera enregistré et publié partout où besoin sera.
+Abidjan-Plateau
+Fax : (+225) 27 20 00 00 01`;
+
+const LETTRE_DE_REJET = `
+MINISTERE DES FINANCES ET DU BUDGET
+REPUBLIQUE DE COTE D'IVOIRE
+Union - Discipline - Travail
+LE CONTROLEUR FINANCIER
+N° 000123 / MFB/DCF/CF-MFB
+Abidjan, le
+Monsieur le Directeur du Contrôle Budgétaire
+ABIDJAN
+
+Objet : Rejet ARRETE n° 123 d'un montant de 12 000 000 FCFA au profit de l'Office Fictif de la Recherche (OFR)
+
+Réf : V/BE n° 123 du 05/08/2025
+
+Observations :
+Le projet d'arrêté ne précise pas l'imputation budgétaire de l'activité bénéficiaire.`;
+
+/** Le bordereau, lu seul : ni l'arrêté ni la lettre de rejet ne s'y mêlent. */
+function bordereauSeul(b) {
+  assert.equal(b.genre, "courrier");
+  assert.match(b.entete, /^MINISTERE DES FINANCES\nET DU BUDGET/);
+  assert.match(b.entete, /LE DIRECTEUR$/);
+  assert.doesNotMatch(b.entete, /BORDEREAU|Adressé|Vu |Article|ARRETE|CONTROLEUR|Plateau|Immeuble/);
+  assert.equal(b.enteteDroite, "REPUBLIQUE DE CÔTE D'IVOIRE\nUnion - Discipline - Travail");
+  assert.equal(b.refs, "N° ______/MFB/DGBF/DCB/xx");
+  assert.equal(b.destinataire, "Monsieur le Contrôleur Financier\nauprès du Ministère des Finances et du Budget\nABIDJAN");
+  assert.equal(b.objet, "");
+  assert.equal(b.corps[0], "BORDEREAU DE TRANSMISSION DE PIECES ET DOCUMENTS");
+  assert.match(b.corps[1], /^Projet d'arrêté portant transfert de crédits/);
+  assert.doesNotMatch(b.corps.join("\n"), /Constitution|Article|Rejet|Observations|LE MINISTRE/);
+  assert.equal(b.signature, "LE DIRECTEUR");
+}
+
+test("un scan qui réunit bordereau, projet d'arrêté et lettre de rejet : seul le bordereau est lu", () => {
+  const texte = `${BORDEREAU_SEUL}\n${PROJET_D_ARRETE}\n${LETTRE_DE_REJET}`;
+  assert.equal(plusieursDocuments(texte), true);
+  const b = decouperCourrier(texte);
+  bordereauSeul(b);
+  assert.equal(b.pied, "Abidjan-Plateau\nTel : (+225) 27 20 00 00 00\nImmeuble Fictif - 19ème étage\nFax : (+225) 27 20 00 00 01");
+  assert.equal(b.lieu, "Abidjan");
+  // Lu seul, le bordereau donne la même chose.
+  assert.equal(plusieursDocuments(BORDEREAU_SEUL), false);
+  assert.deepEqual(decouperCourrier(BORDEREAU_SEUL), b);
+  // Le résumé du modèle vient du bordereau, pas de l'arrêté ni du rejet.
+  const lu = analyserSigneDemo(texte);
+  assert.equal(lu.objet, "");
+  assert.doesNotMatch(`${lu.resume} ${lu.type}`, /Rejet|Constitution/);
+});
+
+test("documents réunis, tels qu'un scan les lit : guillemet devant « ARRETE », « Mu » pour « Vu », sans ministère", () => {
+  const arrete = PROJET_D_ARRETE.replace("MINISTERE DES FINANCES ET DU BUDGET\nREPUBLIQUE", "REPUBLIQUE")
+    .replace("ARRETE N°/MFB", "“ARRETE N°/MFB")
+    .replace("Vu la Constitution", "Mu - la Constitution");
+  const b = decouperCourrier(`${BORDEREAU_SEUL}\n${arrete}\n${LETTRE_DE_REJET}`);
+  bordereauSeul(b);
+});
+
+test("documents réunis sans en-tête officiel répété : les visas de l'arrêté marquent le document suivant", () => {
+  const sansEntete = (t) => t.split("\n").filter((l) => !/^(MINISTERE|REPUBLIQUE|UNION|Union)/.test(l)).join("\n");
+  const b = decouperCourrier(`${BORDEREAU_SEUL}\n${sansEntete(PROJET_D_ARRETE)}\n${sansEntete(LETTRE_DE_REJET)}`);
+  bordereauSeul(b);
+});
+
+test("rien n'est coupé dans un courrier ou un acte d'un seul tenant", () => {
+  // Un courrier dont l'objet vient avant la page annexée : découpage inchangé.
+  assert.equal(plusieursDocuments(BORDEREAU_ET_ANNEXE), false);
+  assert.equal(plusieursDocuments(BORDEREAU_TABLEAU), false);
+  // Un acte de deux pages dont l'en-tête et le titre reviennent en haut de la seconde.
+  const deuxPages = ORDRE_DE_MISSION.replace(
+    "Itinéraire :",
+    "MINISTERE DE L'ECONOMIE, DES FINANCES ET DU BUDGET\nREPUBLIQUE DE COTE D'IVOIRE\nORDRE DE MISSION EN COTE D'IVOIRE (suite)\nItinéraire :",
+  );
+  assert.equal(plusieursDocuments(deuxPages), false);
+  const b = decouperCourrier(deuxPages);
+  assert.equal(b.genre, "acte");
+  assert.equal(b.lieu, "Abidjan");
+  assert.equal(b.signature, "LE DIRECTEUR");
+});
+
+test("au démarrage, un modèle à plusieurs documents est relu sur le premier, sans toucher ce qu'on a tapé", () => {
+  const texte = `${BORDEREAU_SEUL}\n${PROJET_D_ARRETE}\n${LETTRE_DE_REJET}`;
+  const lu = analyserSigneDemo(texte);
+  assert.equal(lu.type, "Transmission");
+  // Ce qu'une version précédente avait rangé : l'en-tête avale l'arrêté, l'objet vient de la lettre de rejet.
+  const ancien = {
+    ...lu,
+    texte,
+    type: "Réponse défavorable",
+    entete: "MINISTERE DES FINANCES\nET DU BUDGET\nLE DIRECTEUR\nBORDEREAU DE TRANSMISSION DE PIECES ET DOCUMENTS\nVu la Constitution ;\nLE CONTROLEUR FINANCIER",
+    refs: "N° ______/MFB/DGBF/DCB/xx\nFax : (+225) 27 20 00 00 01\nN° 000123 / MFB/DCF/CF-MFB",
+    objet: "Rejet ARRETE n° 123 d'un montant de 12 000 000 FCFA au profit de l'Office Fictif de la Recherche (OFR)",
+    destinataire: `${lu.destinataire}\nProjet d'arrêté portant transfert de crédits d'un montant de douze millions (12 000 000) FCFA`,
+    enteteDroite: "REPUBLIQUE DE CÔTE D'IVOIRE\nUnion - Discipline - Travail\nREPUBLIQUE DE COTE D'IVOIRE\nUNION-DISCIPLINE-TRAVAIL",
+    signature: "",
+  };
+  const patch = champsARelire(ancien, lu);
+  assert.equal(patch.objet, "");
+  assert.equal(patch.entete, lu.entete);
+  assert.equal(patch.refs, "N° ______/MFB/DGBF/DCB/xx");
+  assert.equal(patch.destinataire, lu.destinataire);
+  assert.equal(patch.enteteDroite, "REPUBLIQUE DE CÔTE D'IVOIRE\nUnion - Discipline - Travail");
+  assert.equal(patch.signature, "LE DIRECTEUR");
+  assert.equal(patch.type, "Transmission");
+  // Retapés dans « Réglages du modèle » : le destinataire et le type restent tels quels.
+  const tape = { ...ancien, destinataire: "Monsieur le Contrôleur Financier\nA B I D J A N", type: "Bordereau d'envoi" };
+  const p2 = champsARelire(tape, lu);
+  assert.equal("destinataire" in p2, false);
+  assert.equal("type" in p2, false);
+  assert.equal(p2.objet, "");
+  // Déjà relu : plus rien à faire.
+  assert.deepEqual(champsARelire({ ...lu, texte }, lu), {});
 });
