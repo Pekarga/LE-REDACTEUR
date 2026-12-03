@@ -1,16 +1,23 @@
 import fs from "node:fs/promises";
 import {
   AlignmentType,
+  FrameAnchorType,
+  FrameWrap,
+  HorizontalPositionAlign,
+  type IFrameOptions,
+  VerticalPositionAlign,
   BorderStyle,
   Document,
   Footer,
   ImageRun,
   Packer,
   Paragraph,
+  Tab,
   Table,
   TableCell,
   TableLayoutType,
   TableRow,
+  TabStopType,
   TextRun,
   VerticalAlignTable,
   type TableVerticalAlign,
@@ -188,7 +195,7 @@ export async function courrierDocx(c: Courrier, images: { logo: string | null; s
     for (const l of c.destinataire.split("\n")) blocs.push(para(l, { bold: true, underline: true, align: AlignmentType.CENTER }));
   }
 
-  // 4. Objet et pièces jointes.
+  // 4. Objet.
   blocs.push(para("", { after: 360 }));
   if (c.objet.trim()) {
     blocs.push(
@@ -196,16 +203,6 @@ export async function courrierDocx(c: Courrier, images: { logo: string | null; s
         indent: { left: 1701, hanging: 1134 },
         spacing: { after: 120 },
         children: [new TextRun({ text: "Objet", bold: true, underline: {} }), new TextRun({ text: " : ", bold: true }), new TextRun(c.objet.trim())],
-      }),
-    );
-  }
-  const pj = c.pj.split("\n").map((l) => l.trim()).filter(Boolean);
-  if (pj.length) {
-    blocs.push(
-      new Paragraph({
-        indent: { left: 1701, hanging: 1134 },
-        spacing: { after: 120 },
-        children: [new TextRun({ text: "P.J.", bold: true, underline: {} }), new TextRun({ text: " : ", bold: true }), new TextRun(pj.join(" ; "))],
       }),
     );
   }
@@ -240,12 +237,43 @@ export async function courrierDocx(c: Courrier, images: { logo: string | null; s
     blocs.push(new Paragraph({ indent: { left: milieu }, alignment: AlignmentType.CENTER, children: [signatureImg] }));
   }
 
-  // 7. Ampliation, en bas à gauche.
+  // 7. Pièces jointes, en bas de la page sous la signature, puis l'ampliation : un cadre posé au bas de la
+  //    page (comme sur les courriers signés). Une pièce par ligne, alignées après « P.J. : ».
+  const pj = c.pj.split("\n").map((l) => l.trim()).filter(Boolean);
   const ampliation = c.ampliation.split("\n").map((l) => l.trim()).filter(Boolean);
+  const bas: IFrameOptions | undefined = pj.length
+    ? {
+        type: "alignment",
+        alignment: { x: HorizontalPositionAlign.LEFT, y: VerticalPositionAlign.BOTTOM },
+        anchor: { horizontal: FrameAnchorType.MARGIN, vertical: FrameAnchorType.MARGIN },
+        width: LARGEUR,
+        height: 0,
+        wrap: FrameWrap.NOT_BESIDE,
+      }
+    : undefined;
+  if (pj.length) {
+    blocs.push(
+      new Paragraph({
+        frame: bas,
+        indent: { left: 794, hanging: 794 },
+        tabStops: [{ type: TabStopType.LEFT, position: 794 }],
+        spacing: { before: 240, after: ampliation.length ? 160 : 0 },
+        children: [
+          new TextRun({ text: "P.J.", bold: true, underline: {} }),
+          new TextRun({ text: " :", bold: true }),
+          new TextRun({ children: [new Tab(), pj[0]] }),
+          ...pj.slice(1).map((l) => new TextRun({ text: l, break: 1 })),
+        ],
+      }),
+    );
+  }
+
+  // 8. Ampliation, en bas à gauche (sous les pièces jointes s'il y en a).
   if (ampliation.length) {
-    blocs.push(para("", { after: 480 }));
-    blocs.push(new Paragraph({ children: [new TextRun({ text: "Ampliation", size: 18, underline: {} }), new TextRun({ text: " :", size: 18 })] }));
-    for (const l of ampliation) blocs.push(para(l, { size: 18 }));
+    if (!bas) blocs.push(para("", { after: 480 }));
+    const petit = (children: TextRun[]) => new Paragraph({ frame: bas, children });
+    blocs.push(petit([new TextRun({ text: "Ampliation", size: 18, underline: {} }), new TextRun({ text: " :", size: 18 })]));
+    for (const l of ampliation) blocs.push(petit([new TextRun({ text: l, size: 18 })]));
   }
 
   const pied = f.pied ? c.pied.trim() : "";

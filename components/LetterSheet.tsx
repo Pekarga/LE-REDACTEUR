@@ -174,14 +174,6 @@ export function LetterSheet(props: {
             {field("objet", "objet du document")}
           </div>
         )}
-        {!acte && (v.pj || !readOnly) && (
-          <div className={`sheet-objet sheet-pj ${v.pj ? "" : "print-hide"}`}>
-            <strong>
-              <u>P.J.</u> :
-            </strong>
-            {field("pj", "pièces jointes, une par ligne (facultatif)")}
-          </div>
-        )}
 
         {!note && !acte && field("appel", "Formule d'appel", "sheet-appel")}
         <CorpsTableaux
@@ -201,6 +193,16 @@ export function LetterSheet(props: {
             <img className="sheet-sigimg" src={props.signatureUrl} alt="Signature" />
           )}
         </div>
+
+        {/* Les pièces jointes, en bas de la page sous la signature, comme sur les courriers signés. */}
+        {!acte && (v.pj || !readOnly) && (
+          <div className={`sheet-pj ${v.pj ? "" : "print-hide"}`}>
+            <strong>
+              <u>P.J.</u> :
+            </strong>
+            {field("pj", "pièces jointes, une par ligne (facultatif)")}
+          </div>
+        )}
 
         {(v.ampliation || !readOnly) && (
           <div className={`sheet-ampliation ${v.ampliation ? "" : "print-hide"}`}>

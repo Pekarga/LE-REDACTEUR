@@ -410,6 +410,12 @@ label.form-row, .form-grid .form-row { flex-direction: column; gap: 4px; }
 .sheet-ampliation { font-size: 9pt; margin-top: 8mm; }
 .sheet-pied { margin-top: auto; padding-top: 2mm; border-top: 1px solid #000; text-align: center; font-size: 9pt; font-weight: 700; font-style: italic; }
 .sheet-ampliation + .sheet-pied, .sheet-sign + .sheet-pied { margin-top: auto; }
+/* P.J. : en bas de la page, sous la signature ; l'ampliation et le pied de page la suivent. Vide (à
+   remplir, jamais imprimée), elle reste sous la signature sans rien déplacer. */
+.sheet-pj { display: grid; grid-template-columns: 14mm 1fr; align-items: baseline; margin-top: auto; padding-top: 6mm; }
+.sheet-pj.print-hide { margin-top: 4mm; padding-top: 0; }
+.sheet-pj:not(.print-hide) ~ .sheet-ampliation { margin-top: 3mm; }
+.sheet-pj:not(.print-hide) ~ .sheet-pied { margin-top: 3mm; }
 
 
 /* ───── Éditeur du projet : modèles | document | options ───── */
