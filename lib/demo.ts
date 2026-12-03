@@ -5,6 +5,7 @@
  */
 import { paragrapheParasite } from "./lisibilite";
 import { separerMotsColles } from "./ocr-texte";
+import { contientTableau, ecrireTableau, morceaux, sansTableaux } from "./tableaux";
 import { FORMULE_NOTE, adapterPolitesse, appelDepuisDestinataire, politesseDefaut, villeEspacee } from "./style";
 import type { Analyse, Genre, GenreModele, Redaction, Ton } from "./types";
 
@@ -348,12 +349,15 @@ export function decouperCourrier(text: string) {
     (cle(p).length >= 5 && enteteLu.includes(cle(p))) ||
     ((/^(R[ÉE]PUBLIQUE|MINIST[ÈE]RE)\b/i.test(p) || DEVISE_IVOIRIENNE_RE.test(p)) && p.length < 90) ||
     paragrapheParasite(p);
-  const corps = trimmed
-    .slice(bodyStart, bodyEnd)
-    .join("\n")
-    .split(/\n\s*\n/)
-    .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
-    .filter((p) => p && !PJ_RE.test(p) && !horsCorps(p));
+  // Un tableau du courrier reste un tableau : un paragraphe à lui seul, ses lignes gardées.
+  const corps = morceaux(trimmed.slice(bodyStart, bodyEnd).join("\n")).flatMap((m) =>
+    m.type === "tableau"
+      ? [ecrireTableau(m.tableau)]
+      : m.texte
+          .split(/\n\s*\n/)
+          .map((p) => p.replace(/\n/g, " ").replace(/\s+/g, " ").trim())
+          .filter((p) => p && !PJ_RE.test(p) && !horsCorps(p)),
+  );
 
   // ── Politesse, signature tapée, ampliation. On s'arrête si l'en-tête se répète (deuxième courrier du fichier).
   let politesse = "";
@@ -684,12 +688,16 @@ const TOURNURES = [
 /** Lecture d'un courrier signé en mode démo. */
 export function analyserSigneDemo(text: string) {
   const b = decouperCourrier(text);
-  const corps = b.corps.join("\n\n");
+  // Le texte du corps, sans ses tableaux (ils sont décrits à part).
+  const paragraphes = b.corps.map(sansTableaux).filter(Boolean);
+  const tableaux = b.corps.filter(contientTableau).length;
+  const corps = paragraphes.join("\n\n");
   const relevees = TOURNURES.filter((t) => corps.toLowerCase().includes(t.toLowerCase()) || b.politesse.includes(t));
-  const moy = b.corps.length ? Math.round(corps.split(/\s+/).length / b.corps.length) : 0;
+  const moy = paragraphes.length ? Math.round(corps.split(/\s+/).length / paragraphes.length) : 0;
   const style = [
     relevees.length ? `Tournures relevées : ${relevees.map((t) => `« ${t}… »`).join(", ")}.` : "",
-    b.corps.length ? `${b.corps.length} paragraphe${b.corps.length > 1 ? "s" : ""} d'environ ${moy} mots.` : "",
+    paragraphes.length ? `${paragraphes.length} paragraphe${paragraphes.length > 1 ? "s" : ""} d'environ ${moy} mots.` : "",
+    tableaux ? `${tableaux} tableau${tableaux > 1 ? "x" : ""} dans le corps.` : "",
   ]
     .filter(Boolean)
     .join(" ");

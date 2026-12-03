@@ -18,6 +18,7 @@ import {
 } from "docx";
 import { imageSize } from "./extract";
 import { ligneDate } from "./style";
+import { alignementColonne, morceaux, type Tableau } from "./tableaux";
 import type { Courrier } from "./types";
 
 // Page A4, en vingtièmes de point (twips) : 1 cm = 567.
@@ -83,6 +84,62 @@ function tableau(colonnes: number[], rows: Paragraph[][][]) {
     borders: SANS_BORD,
     rows: rows.map((r) => new TableRow({ children: r.map((c, i) => cell(c, colonnes[i])) })),
   });
+}
+
+const TRAIT = { style: BorderStyle.SINGLE, size: 4, color: "000000" };
+const BORDS = { top: TRAIT, bottom: TRAIT, left: TRAIT, right: TRAIT, insideHorizontal: TRAIT, insideVertical: TRAIT };
+const ALIGN_DOCX = { g: AlignmentType.LEFT, c: AlignmentType.CENTER, d: AlignmentType.RIGHT };
+
+/** Un tableau du corps, à bordures, sur toute la largeur ; les colonnes larges selon leur contenu. */
+function tableauDocx(t: Tableau, taille: number): Table {
+  const n = Math.max(1, ...t.lignes.map((r) => r.length));
+  const poids = Array.from({ length: n }, (_, j) => Math.min(40, Math.max(4, ...t.lignes.map((r) => (r[j] ?? "").length))));
+  const total = poids.reduce((a, b) => a + b, 0);
+  const largeurs = poids.map((p) => Math.round((LARGEUR * p) / total));
+  largeurs[n - 1] += LARGEUR - largeurs.reduce((a, b) => a + b, 0);
+  return new Table({
+    layout: TableLayoutType.FIXED,
+    width: { size: LARGEUR, type: WidthType.DXA },
+    columnWidths: largeurs,
+    borders: BORDS,
+    rows: t.lignes.map(
+      (r, i) =>
+        new TableRow({
+          tableHeader: t.entete && i === 0,
+          cantSplit: true,
+          children: largeurs.map((w, j) => {
+            const entete = t.entete && i === 0;
+            return new TableCell({
+              borders: BORDS,
+              width: { size: w, type: WidthType.DXA },
+              margins: { top: 30, bottom: 30, left: 80, right: 80 },
+              children: [
+                new Paragraph({
+                  alignment: entete ? AlignmentType.CENTER : ALIGN_DOCX[alignementColonne(t, j)],
+                  children: [new TextRun({ text: r[j] ?? "", bold: entete, size: taille })],
+                }),
+              ],
+            });
+          }),
+        }),
+    ),
+  });
+}
+
+/**
+ * Le corps en paragraphes et tableaux. Un paragraphe se termine à une ligne vide ; un tableau est suivi
+ * d'un petit espace.
+ */
+function corpsDocx(corps: string, paragraphe: (texte: string) => Paragraph, taille: number): (Paragraph | Table)[] {
+  return morceaux(corps).flatMap((m) =>
+    m.type === "tableau"
+      ? [tableauDocx(m.tableau, taille), new Paragraph({ spacing: { after: 120 }, children: [] })]
+      : m.texte
+          .split(/\n\s*\n/)
+          .map((x) => x.replace(/\n/g, " ").trim())
+          .filter(Boolean)
+          .map(paragraphe),
+  );
 }
 
 /** Construit le document au format Word (.docx), avec la même mise en page que l'aperçu. */
@@ -156,9 +213,13 @@ export async function courrierDocx(c: Courrier, images: { logo: string | null; s
 
   // 5. Appel, corps justifié, politesse.
   if (c.appel.trim()) blocs.push(para(c.appel.trim(), { bold: true, after: 240 }));
-  for (const p of c.corps.split(/\n\s*\n/).map((x) => x.replace(/\n/g, " ").trim()).filter(Boolean)) {
-    blocs.push(new Paragraph({ alignment: align, spacing: { after: 160, line: interligne }, children: [new TextRun(p)] }));
-  }
+  blocs.push(
+    ...corpsDocx(
+      c.corps,
+      (p) => new Paragraph({ alignment: align, spacing: { after: 160, line: interligne }, children: [new TextRun(p)] }),
+      Math.round(f.taille * 2) - 2,
+    ),
+  );
   if (c.politesse.trim()) {
     blocs.push(new Paragraph({ alignment: align, spacing: { after: 160, line: interligne }, children: [new TextRun(c.politesse.trim())] }));
   }
@@ -226,7 +287,11 @@ export async function texteDocx(titre: string, texte: string): Promise<Buffer> {
     sections: [
       {
         properties: { page: { size: PAGE, margin: MARGES } },
-        children: lignes.map((l) => para(l.trimEnd(), { after: 0 })),
+        children: morceaux(lignes.join("\n")).flatMap((m) =>
+          m.type === "tableau"
+            ? [tableauDocx(m.tableau, 20), para("", { after: 0 })]
+            : m.texte.split("\n").map((l) => para(l.trimEnd(), { after: 0 })),
+        ),
       },
     ],
   });

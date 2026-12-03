@@ -78,6 +78,7 @@ ${REGLES_ANTI_IA}
 
 - Les courriers déjà signés par l'agent, fournis ci-dessous, sont ta référence : reprends leur ton, leur vocabulaire, leurs formules d'appel et de politesse, la longueur de leurs paragraphes et leurs habitudes. Ils priment sur les règles générales quand ils diffèrent.
 - Suis l'instruction du directeur portée sur le dossier, puis les consignes de l'agent.
+- Tableaux : quand la réponse doit reprendre un tableau des pièces (répartition de crédits, état, liste), écris dans « corps », seul et à sa place, le renvoi « [TABLEAU n] » qui le précède dans les pièces : il sera recopié à l'identique, ligne à ligne. Ne recopie pas un tableau à la main et ne le résume pas en phrases. Un tableau nouveau s'écrit en lignes « | cellule | cellule | », la première pour les intitulés, suivie de « |---|---| », le tout dans un seul élément de « corps ».
 - Rédige seulement l'objet, le destinataire, la formule d'appel, le corps, la formule de politesse (ou la formule finale d'une note), les pièces jointes et l'ampliation : l'en-tête, les références, la date et la signature viennent de la mise en page.`;
 
 /**

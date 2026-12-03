@@ -2,8 +2,10 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
 import mammoth from "mammoth";
-import { extractText, getDocumentProxy } from "unpdf";
+import { getDocumentProxy, getResolvedPDFJS } from "unpdf";
 import { lisible } from "./lisibilite";
+import { pageAFilets, reunirPages, texteDePagePdf, type ItemPdf } from "./tableaux-pdf";
+import { htmlVersTexte, tableauxABordures, tableauxOdt } from "./tableaux-word";
 
 export type FileKind = "pdf" | "docx" | "odt" | "text" | "image";
 
@@ -44,9 +46,23 @@ function clean(text: string): string {
     .trim();
 }
 
+/**
+ * Texte d'un document Word. Ses tableaux à bordures sont gardés en lignes et colonnes ; sans eux, la lecture
+ * est celle de toujours (les tableaux de mise en page, sans bordure, sont lus cellule après cellule).
+ */
+async function docxText(buffer: Buffer): Promise<string> {
+  const zip = await JSZip.loadAsync(buffer);
+  const document = (await zip.file("word/document.xml")?.async("string")) ?? "";
+  const styles = (await zip.file("word/styles.xml")?.async("string")) ?? "";
+  const bordures = tableauxABordures(document, styles);
+  if (!bordures.some(Boolean)) return (await mammoth.extractRawText({ buffer })).value;
+  const html = await mammoth.convertToHtml({ buffer }, { convertImage: mammoth.images.imgElement(async () => ({ src: "" })) });
+  return htmlVersTexte(html.value, bordures);
+}
+
 async function odtText(buffer: Buffer): Promise<string> {
   const zip = await JSZip.loadAsync(buffer);
-  const xml = (await zip.file("content.xml")?.async("string")) ?? "";
+  const xml = tableauxOdt((await zip.file("content.xml")?.async("string")) ?? "");
   return xml
     .replace(/<text:tab\/>/g, "\t")
     .replace(/<text:line-break\/>/g, "\n")
@@ -59,17 +75,41 @@ async function odtText(buffer: Buffer): Promise<string> {
     .replace(/&amp;/g, "&");
 }
 
+type DocumentPdf = Awaited<ReturnType<typeof getDocumentProxy>>;
+
+/**
+ * Le texte d'un PDF, page après page, comme unpdf le donne ; les tableaux d'une page sont écrits en lignes
+ * et colonnes (lib/tableaux-pdf.ts).
+ */
+async function textePdf(pdf: DocumentPdf): Promise<string> {
+  const { OPS } = await getResolvedPDFJS();
+  const pages: string[] = [];
+  for (let n = 1; n <= pdf.numPages; n++) {
+    const page = await pdf.getPage(n);
+    const { items } = await page.getTextContent();
+    let grille = false;
+    try {
+      const ops = await page.getOperatorList();
+      grille = pageAFilets(ops.fnArray, ops.argsArray, OPS.constructPath);
+    } catch {
+      // Sans les tracés, seuls les tableaux de nombres sont reconnus.
+    }
+    pages.push(texteDePagePdf(items as ItemPdf[], page.view[3], grille));
+    page.cleanup();
+  }
+  return reunirPages(pages);
+}
+
 /** Lit le texte d'un fichier. Une photo ou un PDF scanné sans texte renvoie une chaîne vide. */
 export async function readText(filePath: string, kind: FileKind): Promise<string> {
   try {
     const buffer = await fs.readFile(filePath);
     if (kind === "text") return clean(buffer.toString("utf8"));
-    if (kind === "docx") return clean((await mammoth.extractRawText({ buffer })).value);
+    if (kind === "docx") return clean(await docxText(buffer));
     if (kind === "odt") return clean(await odtText(buffer));
     if (kind === "pdf") {
       const pdf = await getDocumentProxy(new Uint8Array(buffer));
-      const { text } = await extractText(pdf, { mergePages: true });
-      const texte = clean(Array.isArray(text) ? text.join("\n\n") : text);
+      const texte = clean(await textePdf(pdf));
       // Couche de texte brouillée (polices mal encodées, texte d'un ancien scanner) : le PDF est lu comme un scan.
       if (texte.replace(/\s/g, "").length >= 40 && !lisible(texte)) {
         console.warn("[readText] texte du PDF illisible, lecture comme un scan :", filePath);

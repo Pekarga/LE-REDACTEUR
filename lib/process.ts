@@ -39,6 +39,7 @@ import { separerMotsColles } from "./ocr-texte";
 import { analyserDossierLocal, demandeurIncomplet, redigerLocal, retoucherLocal, type PieceTexte } from "./local";
 import { modeleDisponible, type Travail } from "./modele";
 import { FILES_DIR } from "./paths";
+import { protegerTableaux, reprendreTableaux, tableauxDe } from "./tableaux";
 import { REGLES_RELECTURE, bilan, consigneSecondePasse, enRemarques, nettoyerCourrier, relireCourrier } from "./relecture";
 import { controlerReferences, referencesSansAppui, type Sources } from "./sources";
 import { dateLongue, miseEnPage } from "./style";
@@ -480,6 +481,9 @@ export async function processCourrier(courrierId: string, dossierId: string): Pr
       const { blocks, notes } = await piecesBlocks(pieces);
       redaction = await redigerClaude({ ...demande, modeles: modeles(), pieces: blocks });
       redaction.remarques.push(...notes);
+      // Un tableau recopié des pièces est remis tel qu'il y figure ; un tableau nouveau est signalé.
+      const t = reprendreTableaux(redaction.corps, pieces.flatMap((p) => tableauxDe(p.texte)));
+      redaction = { ...redaction, corps: t.corps, remarques: [...redaction.remarques, ...t.remarques] };
     } else if (modeleDisponible()) {
       try {
         redaction = await redigerLocal(`courrier:${courrierId}`, { ...demande, modeles: modeles(), pieces: piecesTexte(pieces) });
@@ -538,9 +542,11 @@ async function relireProjet(r: Redaction, secondePasse: Signe[] | null, cle = ""
   if (secondePasse && bilan(constats).aCorriger > 0) {
     try {
       const instruction = `Relis ce projet et corrige ce qui trahit encore une rédaction par IA. Garde les références, les dates, les montants, le destinataire et le sens ; n'ajoute aucun fait ; ne touche pas aux formules tirées des courriers signés.\n\n${consigneSecondePasse(propre, constats)}`;
-      const revu = hasClaude()
-        ? await retoucherClaude({ courrier: propre, instruction, modeles: secondePasse })
-        : await retoucherLocal(cle, { courrier: propre, instruction, modeles: secondePasse, libelle: "Relecture du projet" });
+      const revu = await avecTableauxProteges(propre, instruction, (courrier, consigne) =>
+        hasClaude()
+          ? retoucherClaude({ courrier, instruction: consigne, modeles: secondePasse })
+          : retoucherLocal(cle, { courrier, instruction: consigne, modeles: secondePasse, libelle: "Relecture du projet" }),
+      );
       propre = nettoyerCourrier(revu);
       constats = relireCourrier(propre);
     } catch (err) {
@@ -551,26 +557,49 @@ async function relireProjet(r: Redaction, secondePasse: Signe[] | null, cle = ""
   return { ...propre, remarques: [...remarques, ...enRemarques(constats)] };
 }
 
+/**
+ * Une retouche par un modèle, les tableaux du corps mis de côté : le modèle voit « [TABLEAU n] » à leur
+ * place et ne peut pas en déformer les chiffres. Ils se modifient directement sur la feuille.
+ */
+async function avecTableauxProteges(
+  r: Redaction,
+  instruction: string,
+  retouche: (r: Redaction, consigne: string) => Promise<Redaction>,
+): Promise<Redaction> {
+  const p = protegerTableaux(r.corps);
+  if (p.corps.length === r.corps.length && p.corps.every((x, i) => x === r.corps[i])) return retouche(r, instruction);
+  const consigne = `${instruction}\n\nLes éléments « [TABLEAU n] » du corps sont des tableaux : garde chacun tel quel, seul sur sa ligne, à sa place.`;
+  const revu = await retouche({ ...r, corps: p.corps }, consigne);
+  const remarques = /tableau/i.test(instruction)
+    ? [...revu.remarques, "Les tableaux ne sont pas réécrits par le modèle : modifiez leurs cellules directement sur la feuille."]
+    : revu.remarques;
+  return { ...revu, corps: p.restaurer(revu.corps, instruction), remarques };
+}
+
 /** Retouche demandée par l'agent. Renvoie un message si la retouche est impossible. */
 export async function retoucher(courrier: Courrier, instruction: string): Promise<string | null> {
   const actuel = courrierVersRedaction(courrier);
   if (hasClaude()) {
     const dossier = courrier.dossierId ? getDossier(courrier.dossierId) : null;
-    const r = await retoucherClaude({
-      courrier: actuel,
-      instruction,
-      modeles: choisirModeles(dossier?.analyse?.typeReponse ?? "", courrier.signeId),
-    });
+    const r = await avecTableauxProteges(actuel, instruction, (c, consigne) =>
+      retoucherClaude({
+        courrier: c,
+        instruction: consigne,
+        modeles: choisirModeles(dossier?.analyse?.typeReponse ?? "", courrier.signeId),
+      }),
+    );
     updateCourrier(courrier.id, { ...redactionVersCourrier(await relireProjet(r, null)), demo: false });
     return null;
   }
   if (modeleDisponible()) {
     const dossier = courrier.dossierId ? getDossier(courrier.dossierId) : null;
-    const r = await retoucherLocal(`retouche:${courrier.id}`, {
-      courrier: actuel,
-      instruction,
-      modeles: choisirModeles(courrier.genre === "note" ? "note" : (dossier?.analyse?.typeReponse ?? ""), courrier.signeId),
-    });
+    const r = await avecTableauxProteges(actuel, instruction, (c, consigne) =>
+      retoucherLocal(`retouche:${courrier.id}`, {
+        courrier: c,
+        instruction: consigne,
+        modeles: choisirModeles(courrier.genre === "note" ? "note" : (dossier?.analyse?.typeReponse ?? ""), courrier.signeId),
+      }),
+    );
     const sources = sourcesDossier(courrier.dossierId ? listPieces(courrier.dossierId) : [], dossier?.consignes ?? "", instruction, texteProjet(actuel));
     updateCourrier(courrier.id, { ...redactionVersCourrier(controlerReferences(await relireProjet(r, null), sources)), demo: false });
     return null;

@@ -2,7 +2,7 @@
 // Une page fictive de 1 700 × 1 000 pixels : des « lettres » (rectangles noirs), des points.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { affinerTraits, retirerPoussieres } from "../lib/nettoyage-image.ts";
+import { affinerTraits, effacerFilets, retirerPoussieres } from "../lib/nettoyage-image.ts";
 
 const L = 1700;
 const H = 1000;
@@ -95,4 +95,52 @@ test("une photo floue (traits épais mais gris sur les bords) n'est pas amincie"
       peindre(p, 102 + k * 22, 60 + l * 45, 4, 24, 30);
     }
   assert.equal(affinerTraits(p, L, H), false);
+});
+
+/** Un trait d'un pixel, un peu penché (pente en pixels par pixel), gris comme sur un scan. */
+function traitPenche(p, x0, y0, longueur, pente, vertical = false, gris = 90) {
+  for (let k = 0; k < longueur; k++) {
+    const x = vertical ? Math.round(x0 + k * pente) : x0 + k;
+    const y = vertical ? y0 + k : Math.round(y0 + k * pente);
+    peindre(p, x, y, 1, 1, gris);
+  }
+}
+
+test("filets : la grille d'un tableau, même penchée, est effacée ; le texte des cellules reste", () => {
+  const p = page();
+  const pente = 0.012; // un scan penché d'environ 0,7°
+  for (const y of [300, 360, 420, 480]) traitPenche(p, 200, y, 1200, pente);
+  for (const x of [200, 600, 1000, 1400]) traitPenche(p, x, 300 + Math.round((x - 200) * pente), 180, -pente, true);
+  ligneDeTexte(p, 220, 330, 6);
+  assert.ok(effacerFilets(p, L, H) >= 7);
+  assert.equal(noir(p, 700, 300 + Math.round(500 * pente)), false, "filet horizontal effacé");
+  assert.equal(noir(p, 600, 390), false, "filet vertical effacé");
+  assert.equal(noir(p, 220, 335), true, "lettre gardée");
+});
+
+test("filets : un cadre seul, un blanc à remplir ou un trait de pied de page ne sont pas touchés", () => {
+  const p = page();
+  // Cadre (deux traits de chaque sens), blanc « ______ », trait au-dessus du pied de page.
+  for (const y of [100, 220]) peindre(p, 300, y, 400, 2);
+  for (const x of [300, 698]) peindre(p, x, 100, 2, 122);
+  peindre(p, 900, 150, 300, 2);
+  peindre(p, 100, 900, 1500, 2);
+  assert.equal(effacerFilets(p, L, H), 0);
+  assert.equal(noir(p, 400, 100), true);
+});
+
+test("filets : le papier grisé par l'ombre d'une photo n'est pas pris pour des traits", () => {
+  const p = page();
+  // Ombre : le papier plus sombre vers la gauche, du texte dessus.
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < L; x++) {
+      const i = 4 * (y * L + x);
+      p[i] = p[i + 1] = p[i + 2] = Math.round(185 + (70 * x) / L);
+    }
+  for (let k = 0; k < 12; k++) ligneDeTexte(p, 100, 100 + k * 60, 60);
+  assert.equal(effacerFilets(p, L, H), 0);
+  // La même ombre, avec un tableau : la grille est effacée.
+  for (const y of [850, 900, 950]) peindre(p, 200, y, 1200, 2, 60);
+  for (const x of [200, 800, 1400]) peindre(p, x, 850, 2, 102, 60);
+  assert.ok(effacerFilets(p, L, H) >= 6);
 });

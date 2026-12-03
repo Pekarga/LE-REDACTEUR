@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { CorpsTableaux } from "@/components/CorpsTableaux";
 import { MISE_EN_FORME_DEFAUT, ligneDate } from "@/lib/style";
 import type { GenreModele, MiseEnForme } from "@/lib/types";
 
@@ -183,7 +184,13 @@ export function LetterSheet(props: {
         )}
 
         {!note && !acte && field("appel", "Formule d'appel", "sheet-appel")}
-        {field("corps", "Corps du document (une ligne vide entre deux paragraphes)", acte ? "sheet-corps sheet-acte" : "sheet-corps")}
+        <CorpsTableaux
+          value={v.corps}
+          readOnly={readOnly}
+          acte={acte}
+          placeholder="Corps du document (une ligne vide entre deux paragraphes)"
+          onChange={(t) => props.onChange?.("corps", t)}
+        />
         {(!acte || v.politesse) && field("politesse", note ? "Formule finale" : "Formule de politesse", "sheet-corps")}
         {acte && dateBloc}
 

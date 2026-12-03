@@ -16,6 +16,7 @@ import {
   type DemandeRedaction,
 } from "./consignes";
 import { paragrapheParasite } from "./lisibilite";
+import { numeroterTableaux, reprendreTableaux } from "./tableaux";
 import { CARACTERES_PAR_JETON, CONTEXTE, demanderAuModele, type Travail } from "./modele";
 import { FORMULE_NOTE, adapterPolitesse, politesseDefaut } from "./style";
 import type { Analyse, Genre, Redaction, Signe } from "./types";
@@ -169,8 +170,26 @@ async function redigerBrut(
   const brief = briefRedaction(input);
   // Les pièces du dossier imputé, dans ce qui reste : l'analyse en donne déjà l'essentiel.
   const reste = budget(maxJetons, systeme, brief);
+  // Les tableaux des pièces sont numérotés : le modèle les reprend par un renvoi « [TABLEAU n] », et ils
+  // sont recopiés à l'identique (reprendreTableaux). Ceux des justificatifs suivent, s'il reste de la place.
   const dossier = input.pieces.filter((p) => p.role === "dossier");
-  const pieces = reste > 800 && dossier.length ? `<pieces_du_dossier>\n${textePieces(dossier, reste - 60)}\n</pieces_du_dossier>\n\n` : "";
+  const justificatifs = input.pieces.filter((p) => p.role === "justificatif");
+  const { textes, tableaux } = numeroterTableaux([...dossier, ...justificatifs].map((p) => p.texte));
+  const numerotees = dossier.map((p, i) => ({ ...p, texte: textes[i] }));
+  const tableauxJustificatifs = justificatifs
+    .flatMap((p, i) =>
+      (textes[dossier.length + i].match(/\[TABLEAU \d+\]\n(?:\|.*\|(?:\n|$))+/g) ?? []).map((t) => `${t.trim()}\n(pièce justificative « ${p.nom} »)`),
+    )
+    .join("\n\n");
+  const placeJustificatifs = tableauxJustificatifs && tableauxJustificatifs.length < reste / 3 ? tableauxJustificatifs : "";
+  const resteDossier = reste - placeJustificatifs.length;
+  const pieces = [
+    resteDossier > 800 && dossier.length ? `<pieces_du_dossier>\n${textePieces(numerotees, resteDossier - 60)}\n</pieces_du_dossier>` : "",
+    placeJustificatifs ? `<tableaux_des_justificatifs>\n${placeJustificatifs}\n</tableaux_des_justificatifs>` : "",
+  ]
+    .filter(Boolean)
+    .map((x) => `${x}\n\n`)
+    .join("");
   const r = await demanderAuModele({
     schema: RedactionSchema,
     systeme,
@@ -181,7 +200,9 @@ async function redigerBrut(
     cle,
     surAvancement,
   });
-  return sansMiseEnForme(r);
+  const propre = sansMiseEnForme(r);
+  const t = reprendreTableaux(propre.corps, tableaux);
+  return { ...propre, corps: t.corps, remarques: [...propre.remarques, ...t.remarques] };
 }
 
 export async function retoucherLocal(

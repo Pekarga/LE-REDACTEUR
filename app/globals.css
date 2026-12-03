@@ -381,6 +381,26 @@ label.form-row, .form-grid .form-row { flex-direction: column; gap: 4px; }
 .sheet-objet + .sheet-objet { margin-top: 2mm; }
 .sheet-appel { font-weight: 700; margin-top: 9mm; }
 .sheet-corps { text-align: var(--align, justify); margin-top: 4mm; }
+/* Corps avec tableaux : paragraphes et tableaux à bordures, comme dans les courriers signés. */
+.sheet-corps-bloc { margin-top: 4mm; display: flex; flex-direction: column; }
+.sheet-corps-bloc > .sheet-corps { margin-top: 0; }
+/* Un peu de place de part et d'autre : la bordure extérieure d'un tableau déborde d'un demi-trait. */
+.sheet-tableau-bloc { margin: 1.5mm 0 3mm; padding: 0 1px; }
+.sheet-tableau { width: 100%; border-collapse: collapse; font-size: 0.95em; line-height: 1.25; text-align: left; }
+.sheet-tableau th, .sheet-tableau td { border: 1px solid #000; padding: 0.7mm 1.6mm; vertical-align: top; }
+.sheet-tableau th { font-weight: 700; }
+.sheet-cellule {
+  display: block; width: 100%; border: 0; padding: 0; margin: 0; background: transparent; color: inherit; font: inherit;
+  line-height: inherit; text-align: inherit; resize: none; overflow: hidden; field-sizing: content; min-height: 1.25em; outline: none;
+}
+.sheet-cellule:hover, .sheet-cellule:focus { background: #fbf6e8; }
+.tableau-outils { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; font: 11px/1.2 system-ui, sans-serif; }
+.tableau-outils button, .sheet-ajout-tableau {
+  border: 1px solid #e6c98a; background: #fffaf0; color: #7a5a1c; border-radius: 4px; padding: 2px 7px; cursor: pointer; font: inherit;
+}
+.tableau-outils button:hover:not(:disabled), .sheet-ajout-tableau:hover { background: #fbefd5; }
+.tableau-outils button:disabled { opacity: 0.45; cursor: default; }
+.sheet-ajout-tableau { align-self: flex-start; margin-top: 2mm; font: 11px/1.2 system-ui, sans-serif; }
 /* Acte (ordre de mission, décision…) : lignes de formulaire gardées telles quelles, titre centré ; « Fait à …, le » au-dessus de la signature. */
 .sheet-acte { text-align: left; }
 .sheet-fait-a { justify-content: flex-end; margin: 8mm 0 0 50%; gap: 0.35em; }
@@ -476,6 +496,9 @@ select.input { appearance: auto; }
   .sheet-field, .sheet-inline, .sheet-datebtn { background: transparent !important; box-shadow: none !important; }
   .print-hide { display: none !important; }
   .sheet-field.sheet-pied.is-empty { display: none; }
+  .sheet-corps-bloc > .sheet-field.sheet-corps-suite.is-empty { display: none; }
+  .sheet-tableau { break-inside: auto; }
+  .sheet-tableau tr { break-inside: avoid; }
 }
 
 .apropos-head { display: flex; align-items: center; gap: 18px; }

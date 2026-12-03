@@ -2,7 +2,20 @@
 // Le courrier ci-dessous est fictif (références et montants inventés pour l'essai).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lisible, noteLisibilite, sansDebris } from "../lib/lisibilite.ts";
+import { registerHooks } from "node:module";
+
+// lib/lisibilite.ts importe « ./tableaux » sans extension, comme le veut Next.js : on ajoute « .ts » pour Node.
+registerHooks({
+  resolve(spec, ctx, next) {
+    try {
+      return next(spec, ctx);
+    } catch (e) {
+      if (spec.startsWith(".") && !/\.\w+$/.test(spec)) return next(`${spec}.ts`, ctx);
+      throw e;
+    }
+  },
+});
+const { lisible, noteLisibilite, sansDebris } = await import("../lib/lisibilite.ts");
 
 const COURRIER = `MINISTERE DES FINANCES ET DU BUDGET
 __________

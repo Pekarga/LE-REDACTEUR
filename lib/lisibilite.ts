@@ -5,6 +5,7 @@
  * - la lecture d'une page scannée de travers (couchée ou à l'envers) : la page est alors relue tournée.
  * Sans dépendance : utilisé par le serveur et par la page.
  */
+import { estTableau } from "./tableaux";
 
 /** Mots-outils du français : un vrai texte en contient beaucoup, une suite de signes presque jamais. */
 const MOTS_OUTILS = new Set(
@@ -115,6 +116,8 @@ export function sansDebris(texte: string): string {
 export function paragrapheParasite(paragraphe: string): boolean {
   const p = paragraphe.trim();
   if (!p) return true;
+  // Un tableau lu en lignes et colonnes n'est pas un débris, même fait de chiffres.
+  if (estTableau(p)) return false;
   // Filigrane du papier officiel, mention imprimée.
   if ((p.match(/r[ée]publique\s+(?:de\s+)?c[ôo]te/giu) ?? []).length >= 2 || /^REPRODUCTION\s+INTERDITE/i.test(p)) return true;
   const jetons = p

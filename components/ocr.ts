@@ -6,12 +6,15 @@
  * Une page scannée couchée ou à l'envers donne une suite de signes : elle est relue tournée.
  */
 import { SEUIL_LISIBLE, noteLisibilite } from "@/lib/lisibilite";
-import { affinerTraits, retirerPoussieres } from "@/lib/nettoyage-image";
+import { affinerTraits, effacerFilets, retirerPoussieres } from "@/lib/nettoyage-image";
 import { texteMisEnPage, type LigneLue } from "@/lib/ocr-texte";
+import { pageAFilets, texteDePagePdf, type ItemPdf } from "@/lib/tableaux-pdf";
 
 type PdfPage = {
   getViewport: (o: { scale: number }) => { width: number; height: number };
-  getTextContent: () => Promise<{ items: { str?: string; hasEOL?: boolean }[] }>;
+  getTextContent: () => Promise<{ items: ItemPdf[] }>;
+  getOperatorList?: () => Promise<{ fnArray: ArrayLike<number>; argsArray: unknown[] }>;
+  view?: number[];
   render: (o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas?: HTMLCanvasElement }) => {
     promise: Promise<void>;
   };
@@ -21,6 +24,7 @@ type PdfDoc = { numPages: number; getPage: (n: number) => Promise<PdfPage> };
 type PdfTache = { promise: Promise<PdfDoc>; destroy?: () => Promise<void> };
 type PdfJs = {
   GlobalWorkerOptions: { workerSrc: string };
+  OPS?: { constructPath?: number };
   getDocument: (o: { data: Uint8Array } & Record<string, unknown>) => PdfTache;
 };
 type TessBoite = { x0: number; y0: number; x1: number; y1: number };
@@ -132,9 +136,9 @@ function tourner(source: HTMLCanvasElement, angle: 90 | 180 | 270): HTMLCanvasEl
  * - sur une photocopie ou un fax, les points isolés sont effacés et les traits épaissis amincis
  *   (lib/nettoyage-image.ts). Un scan propre n'est pas modifié.
  */
-function preparerPage(canvas: HTMLCanvasElement): void {
+function preparerPage(canvas: HTMLCanvasElement): boolean {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return;
+  if (!ctx) return false;
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   const d = img.data;
   let change = false;
@@ -153,9 +157,13 @@ function preparerPage(canvas: HTMLCanvasElement): void {
     d[i] = d[i + 1] = d[i + 2] = 255;
     change = true;
   }
+  // Les filets d'un tableau, avant les poussières : coupés en morceaux, ils passeraient pour des taches.
+  const grille = effacerFilets(d, canvas.width, canvas.height) > 0;
+  if (grille) change = true;
   if (retirerPoussieres(d, canvas.width, canvas.height)) change = true;
   if (affinerTraits(d, canvas.width, canvas.height)) change = true;
   if (change) ctx.putImageData(img, 0, 0);
+  return grille;
 }
 
 function lignesDe(blocs: TessBloc[] | null | undefined): LigneLue[] {
@@ -180,10 +188,10 @@ function lignesDe(blocs: TessBloc[] | null | undefined): LigneLue[] {
  * sa note de lisibilité. La note est prise sur le texte brut : le tri des mots douteux rendrait presque
  * lisible la lecture d'une page tournée, et le bon sens de lecture ne serait plus reconnu.
  */
-async function reconnaitre(image: HTMLCanvasElement, lecteur: TessWorker): Promise<{ texte: string; note: number; brut: string }> {
+async function reconnaitre(image: HTMLCanvasElement, lecteur: TessWorker, grille: boolean): Promise<{ texte: string; note: number; brut: string }> {
   const { data } = await lecteur.recognize(image, {}, { text: true, blocks: true });
   const lignes = lignesDe(data.blocks);
-  const texte = lignes.length ? texteMisEnPage(lignes, image.width, image.height) : data.text;
+  const texte = lignes.length ? texteMisEnPage(lignes, image.width, image.height, grille) : data.text;
   return { texte, note: noteLisibilite(data.text), brut: data.text };
 }
 
@@ -193,13 +201,13 @@ async function reconnaitre(image: HTMLCanvasElement, lecteur: TessWorker): Promi
  * lecture la plus lisible est gardée.
  */
 async function lirePage(page: HTMLCanvasElement, lecteur: TessWorker): Promise<string> {
-  preparerPage(page);
-  let meilleur = await reconnaitre(page, lecteur);
+  const grille = preparerPage(page);
+  let meilleur = await reconnaitre(page, lecteur, grille);
   // Une page blanche ou presque n'a pas besoin d'être retournée.
   if (meilleur.note >= SEUIL_LISIBLE || meilleur.brut.replace(/\s/g, "").length < 30) return meilleur.texte;
   for (const angle of [90, 270, 180] as const) {
     const tournee = tourner(page, angle);
-    const lu = await reconnaitre(tournee, lecteur);
+    const lu = await reconnaitre(tournee, lecteur, grille);
     tournee.width = tournee.height = 0;
     if (lu.note > meilleur.note) meilleur = lu;
     if (meilleur.note >= SEUIL_LISIBLE) break;
@@ -215,11 +223,18 @@ function nettoyer(texte: string): string {
 }
 
 /** Le texte d'une page de PDF qui en contient un vrai (PDF tiré de Word) : inutile de la lire en image. */
-async function coucheTexte(page: PdfPage): Promise<string> {
+async function coucheTexte(page: PdfPage, chemin?: number): Promise<string> {
   try {
     const { items } = await page.getTextContent();
     const texte = items.map((i) => (i.str ?? "") + (i.hasEOL ? "\n" : "")).join("");
-    return texte.replace(/\s/g, "").length >= 40 && noteLisibilite(texte) >= SEUIL_LISIBLE ? texte : "";
+    if (texte.replace(/\s/g, "").length < 40 || noteLisibilite(texte) < SEUIL_LISIBLE) return "";
+    // Ses tableaux, en lignes et colonnes (lib/tableaux-pdf.ts).
+    let grille = false;
+    if (chemin !== undefined && page.getOperatorList) {
+      const ops = await page.getOperatorList().catch(() => null);
+      if (ops) grille = pageAFilets(ops.fnArray, ops.argsArray, chemin);
+    }
+    return page.view ? texteDePagePdf(items, page.view[3], grille) : texte;
   } catch {
     return "";
   }
@@ -271,7 +286,7 @@ export async function lireDocument(
     for (let p = 1; p <= n; p++) {
       etat?.(n > 1 ? `page ${p}/${n}` : "");
       const page = await doc.getPage(p);
-      const deja = await coucheTexte(page);
+      const deja = await coucheTexte(page, lib.OPS?.constructPath);
       if (deja) {
         textes.push(deja);
       } else {

@@ -4,7 +4,20 @@
 // courriers signés de la DCB, avec des références et des montants inventés.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { registerHooks } from "node:module";
+
+// lib/relecture.ts importe « ./tableaux » sans extension, comme le veut Next.js : on ajoute « .ts » pour Node.
+registerHooks({
+  resolve(spec, ctx, next) {
+    try {
+      return next(spec, ctx);
+    } catch (e) {
+      if (spec.startsWith(".") && !/\.\w+$/.test(spec)) return next(`${spec}.ts`, ctx);
+      throw e;
+    }
+  },
+});
+const {
   relire,
   relireCourrier,
   nettoyer,
@@ -13,7 +26,7 @@ import {
   bilan,
   consigneSecondePasse,
   REGLES_ANTI_IA,
-} from "../lib/relecture.ts";
+} = await import("../lib/relecture.ts");
 
 const COURRIER_MODELE = `Objet : Votre demande de modification budgétaire
 

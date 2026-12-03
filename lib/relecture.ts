@@ -16,6 +16,7 @@
  *
  * Tests : node --test scripts/test-relecture.mjs
  */
+import { horsTableaux, sansTableaux } from "./tableaux";
 
 export type Gravite = "a_corriger" | "a_verifier";
 
@@ -580,7 +581,8 @@ export function relireCourrier(courrier: CourrierTexte): ConstatCourrier[] {
     ...majusculesObjet(courrier.objet),
   ]);
   resultat.push(...objet.map((c) => ({ ...c, champ: "objet" as const })));
-  courrier.corps.forEach((paragraphe, index) => {
+  const corps = courrier.corps.map(sansTableaux);
+  corps.forEach((paragraphe, index) => {
     resultat.push(
       ...dedoublonner(relireSansSynonymes(paragraphe)).map((c) => ({
         ...c,
@@ -595,7 +597,7 @@ export function relireCourrier(courrier: CourrierTexte): ConstatCourrier[] {
       champ: "politesse" as const,
     })),
   );
-  for (const { index, constat: c } of synonymes(courrier.corps)) {
+  for (const { index, constat: c } of synonymes(corps)) {
     resultat.push({ ...c, champ: "corps", paragraphe: index });
   }
   return resultat;
@@ -709,7 +711,8 @@ export function nettoyerCourrier<T extends CourrierTexte>(courrier: T): T {
   return {
     ...courrier,
     objet: nettoyer(courrier.objet),
-    corps: courrier.corps.map(nettoyer),
+    // Les tableaux sont repris tels quels : un « — » y tient lieu de cellule vide.
+    corps: courrier.corps.map((p) => horsTableaux(p, nettoyer)),
     politesse: nettoyer(courrier.politesse),
   };
 }

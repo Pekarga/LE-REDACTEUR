@@ -210,3 +210,216 @@ export function affinerTraits(pixels: Uint8ClampedArray, largeur: number, hauteu
   }
   return true;
 }
+
+/** Un trait presque droit : des morceaux de lignes de pixels mis bout à bout (un scan est souvent un peu penché). */
+type Trait = { a0: number; a1: number; b0: number; b1: number; morceaux: number[][] };
+
+/**
+ * Les traits longs de l'image dans un sens : `long` est la longueur de l'image dans ce sens, `large` l'autre.
+ * `pixel(a, b)` dit si le pixel au rang a (le long du trait) et b (en travers) est sombre.
+ */
+function traits(pixel: (a: number, b: number) => boolean, long: number, large: number, minMorceau: number, minTrait: number): Trait[] {
+  // Morceaux : suites de pixels sombres sur une même ligne (un ou deux pixels clairs tolérés).
+  const parB: number[][][] = [];
+  for (let b = 0; b < large; b++) {
+    const ms: number[][] = [];
+    let debut = -1;
+    let dernier = -1;
+    for (let a = 0; a <= long; a++) {
+      if (a < long && pixel(a, b)) {
+        if (debut < 0) debut = a;
+        dernier = a;
+      } else if (debut >= 0 && a - dernier > 2) {
+        if (dernier - debut + 1 >= minMorceau) ms.push([b, debut, dernier]);
+        debut = -1;
+      }
+    }
+    parB.push(ms);
+  }
+  // Chaînes : un morceau prolonge un trait s'il le touche, le chevauche ou le suit après un petit manque
+  // (un filet mal imprimé), à deux lignes près (un filet penché passe d'une ligne de pixels à la suivante ;
+  // un filet épais en couvre plusieurs).
+  const ouverts: Trait[] = [];
+  const finis: Trait[] = [];
+  for (let b = 0; b < large; b++) {
+    for (const m of parB[b]) {
+      const t = ouverts.find((o) => b - o.b1 <= 2 && m[1] <= o.a1 + 12 && m[2] >= o.a0 - 12);
+      if (t) {
+        t.a0 = Math.min(t.a0, m[1]);
+        t.a1 = Math.max(t.a1, m[2]);
+        t.b0 = Math.min(t.b0, b);
+        t.b1 = Math.max(t.b1, b);
+        t.morceaux.push(m);
+      } else ouverts.push({ a0: m[1], a1: m[2], b0: b, b1: b, morceaux: [m] });
+    }
+    // Un trait qui n'avance plus depuis trois lignes est fini.
+    for (let k = ouverts.length - 1; k >= 0; k--) {
+      if (b - ouverts[k].b1 > 3) finis.push(...ouverts.splice(k, 1));
+    }
+  }
+  finis.push(...ouverts);
+  // Un trait long, presque droit, et fin : une bande pleine (drapeau, logo) n'est pas un filet.
+  return finis.filter((t) => {
+    const longueur = t.a1 - t.a0 + 1;
+    const epaisseur = t.morceaux.reduce((s, m) => s + m[2] - m[1] + 1, 0) / longueur;
+    return longueur >= minTrait && t.b1 - t.b0 <= 0.08 * longueur + 4 && epaisseur <= 8;
+  });
+}
+
+/**
+ * Efface les filets d'un tableau (bordures horizontales et verticales qui se croisent), pour que l'OCR lise
+ * les cellules : collé à un filet, le texte d'une cellule est souvent lu de travers ou pas du tout.
+ *
+ * Un trait n'est effacé que s'il fait partie d'une grille : un trait horizontal long qui croise au moins deux
+ * traits verticaux longs, et réciproquement. Les blancs à remplir (« N° ______/MFB »), le trait au-dessus
+ * du pied de page et les lettres ne sont pas touchés. Renvoie le nombre de traits effacés.
+ */
+export function effacerFilets(pixels: Uint8ClampedArray, largeur: number, hauteur: number): number {
+  const n = largeur * hauteur;
+  if (n === 0) return 0;
+  // Le sombre de chaque pixel par rapport au papier autour de lui (0 : comme le papier) : sur une photo,
+  // l'ombre grise le papier, qui ne doit pas passer pour un trait.
+  const gris = new Uint8Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 4) gris[i] = Math.round(pixels[p] * 0.299 + pixels[p + 1] * 0.587 + pixels[p + 2] * 0.114);
+  const BLOC = 32;
+  const bl = Math.ceil(largeur / BLOC);
+  const bh = Math.ceil(hauteur / BLOC);
+  const papier = new Uint8Array(bl * bh);
+  for (let y = 0; y < hauteur; y++) {
+    const ligne = (y / BLOC) | 0;
+    for (let x = 0; x < largeur; x++) {
+      const k = ligne * bl + ((x / BLOC) | 0);
+      const g = gris[y * largeur + x];
+      if (g > papier[k]) papier[k] = g;
+    }
+  }
+  const sombre = new Uint8Array(n);
+  for (let y = 0; y < hauteur; y++) {
+    const ligne = (y / BLOC) | 0;
+    for (let x = 0; x < largeur; x++) {
+      const i = y * largeur + x;
+      const d = papier[ligne * bl + ((x / BLOC) | 0)] - gris[i];
+      sombre[i] = d > 0 ? d : 0;
+    }
+  }
+  // Un filet fin et penché se partage entre deux lignes de pixels, aucune assez sombre à elle seule : on
+  // compte aussi le sombre de deux pixels voisins (en travers du filet).
+  const SEUIL = 95;
+  const morceau = Math.max(18, Math.round(0.012 * Math.max(largeur, hauteur)));
+  const horiz = traits(
+    (x, y) => {
+      const i = y * largeur + x;
+      return sombre[i] > SEUIL || (y + 1 < hauteur && sombre[i] + sombre[i + largeur] > SEUIL + 15);
+    },
+    largeur,
+    hauteur,
+    morceau,
+    Math.max(60, Math.round(0.06 * largeur)),
+  );
+  const vert = traits(
+    (y, x) => {
+      const i = y * largeur + x;
+      return sombre[i] > SEUIL || (x + 1 < largeur && sombre[i] + sombre[i + 1] > SEUIL + 15);
+    },
+    hauteur,
+    largeur,
+    morceau,
+    Math.max(45, Math.round(0.03 * hauteur)),
+  );
+  if (!horiz.length || !vert.length) return 0;
+
+  // Croisements : un trait vertical qui passe (à 4 pixels près) par un trait horizontal. Les traits
+  // parallèles d'un même filet épais ne comptent qu'une fois. Un cadre seul (deux traits de chaque sens)
+  // n'est pas un tableau : une grille a trois filets horizontaux au moins (deux rangées).
+  const marge = 4;
+  const croise = (h: Trait, v: Trait) => {
+    const x = (v.b0 + v.b1) / 2;
+    if (x < h.a0 - marge || x > h.a1 + marge) return false;
+    // La hauteur du filet horizontal à cet endroit (il peut être un peu penché).
+    const proche = h.morceaux.reduce((a, m) => (Math.max(m[1] - x, x - m[2], 0) < Math.max(a[1] - x, x - a[2], 0) ? m : a));
+    return proche[0] >= v.a0 - marge && proche[0] <= v.a1 + marge;
+  };
+  const distincts = (valeurs: number[]) => valeurs.sort((a, b) => a - b).filter((x, i, t) => i === 0 || x - t[i - 1] > 6).length;
+  const candidatsH = horiz.filter((h) => distincts(vert.filter((v) => croise(h, v)).map((v) => v.b0)) >= 2);
+  const candidatsV = vert.filter((v) => distincts(candidatsH.filter((h) => croise(h, v)).map((h) => h.b0)) >= 2);
+  // Les grilles : traits reliés par leurs croisements.
+  const grilleH: Trait[] = [];
+  const grilleV: Trait[] = [];
+  const vusH = new Set<Trait>();
+  const vusV = new Set<Trait>();
+  for (const depart of candidatsH) {
+    if (vusH.has(depart)) continue;
+    const hs: Trait[] = [];
+    const vs: Trait[] = [];
+    const pile: Trait[] = [depart];
+    vusH.add(depart);
+    while (pile.length) {
+      const h = pile.pop()!;
+      hs.push(h);
+      for (const v of candidatsV) {
+        if (vusV.has(v) || !croise(h, v)) continue;
+        vusV.add(v);
+        vs.push(v);
+        for (const h2 of candidatsH) {
+          if (!vusH.has(h2) && croise(h2, v)) {
+            vusH.add(h2);
+            pile.push(h2);
+          }
+        }
+      }
+    }
+    if (distincts(hs.map((h) => h.b0)) >= 3 && distincts(vs.map((v) => v.b0)) >= 2) {
+      grilleH.push(...hs);
+      grilleV.push(...vs);
+    }
+  }
+  if (!grilleH.length || !grilleV.length) return 0;
+
+  // Les pixels des filets, pour les distinguer des lettres qui les touchent.
+  const filet = new Uint8Array(n);
+  for (const t of grilleH) for (const [y, x0, x1] of t.morceaux) filet.fill(1, y * largeur + x0, y * largeur + x1 + 1);
+  for (const t of grilleV) for (const [x, y0, y1] of t.morceaux) for (let y = y0; y <= y1; y++) filet[y * largeur + x] = 1;
+  const fonce = (x: number, y: number) => x >= 0 && y >= 0 && x < largeur && y < hauteur && sombre[y * largeur + x] > SEUIL + 30;
+  /**
+   * Une lettre traverse ou touche le filet en (x, y) : au-delà des pixels du filet (quatre au plus), le
+   * pixel suivant et son voisin sont sombres. `dx`, `dy` : la direction où regarder (en travers du filet).
+   */
+  const lettre = (x: number, y: number, dx: number, dy: number) => {
+    let k = 1;
+    while (k <= 4 && filet[(y + k * dy) * largeur + x + k * dx] && y + k * dy >= 0 && y + k * dy < hauteur) k++;
+    if (k > 4) return false;
+    return fonce(x + k * dx, y + k * dy) && fonce(x + (k + 1) * dx, y + (k + 1) * dy);
+  };
+  const blanc = (i: number) => {
+    const p = i * 4;
+    pixels[p] = pixels[p + 1] = pixels[p + 2] = 255;
+  };
+  // Le filet et le pixel de part et d'autre (le flou du scan l'élargit), sauf là où une lettre le traverse
+  // ou le touche (la barre d'un « t », le jambage d'un « p ») : la lettre garde son trait, deux pixels de
+  // part et d'autre compris.
+  for (const t of grilleH) {
+    for (const [y, x0, x1] of t.morceaux) {
+      const garde = new Uint8Array(x1 - x0 + 1);
+      for (let x = x0; x <= x1; x++) {
+        if (lettre(x, y, 0, -1) || lettre(x, y, 0, 1)) for (let k = Math.max(x0, x - 2); k <= Math.min(x1, x + 2); k++) garde[k - x0] = 1;
+      }
+      for (let x = x0; x <= x1; x++) {
+        if (garde[x - x0]) continue;
+        for (let dy = -1; dy <= 1; dy++) if (y + dy >= 0 && y + dy < hauteur) blanc((y + dy) * largeur + x);
+      }
+    }
+  }
+  for (const t of grilleV) {
+    for (const [x, y0, y1] of t.morceaux) {
+      const garde = new Uint8Array(y1 - y0 + 1);
+      for (let y = y0; y <= y1; y++) {
+        if (lettre(x, y, -1, 0) || lettre(x, y, 1, 0)) for (let k = Math.max(y0, y - 2); k <= Math.min(y1, y + 2); k++) garde[k - y0] = 1;
+      }
+      for (let y = y0; y <= y1; y++) {
+        if (garde[y - y0]) continue;
+        for (let dx = -1; dx <= 1; dx++) if (x + dx >= 0 && x + dx < largeur) blanc(y * largeur + x + dx);
+      }
+    }
+  }
+  return grilleH.length + grilleV.length;
+}

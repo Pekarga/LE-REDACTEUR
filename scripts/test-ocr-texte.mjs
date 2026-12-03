@@ -2,7 +2,21 @@
 // Une page fictive est décrite mot par mot, comme l'OCR la rend : position (en pixels) et sûreté de chaque mot.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { texteMisEnPage } from "../lib/ocr-texte.ts";
+import { registerHooks } from "node:module";
+
+// lib/ocr-texte.ts importe « ./tableaux » sans extension, comme le veut Next.js : on ajoute « .ts » pour Node.
+registerHooks({
+  resolve(spec, ctx, next) {
+    try {
+      return next(spec, ctx);
+    } catch (e) {
+      if (spec.startsWith(".") && !/\.\w+$/.test(spec)) return next(`${spec}.ts`, ctx);
+      throw e;
+    }
+  },
+});
+const { texteMisEnPage } = await import("../lib/ocr-texte.ts");
+const { trouverTableaux, lignesDeLaPage } = await import("../lib/tableaux-position.ts");
 
 const LARGEUR = 1700;
 const HAUTEUR = 2400;
@@ -84,4 +98,102 @@ test("« Obiet » mal lu est corrigé, et ferme l'en-tête", () => {
   const lignes = texteMisEnPage(p, LARGEUR, HAUTEUR).split("\n");
   assert.ok(lignes.includes("Objet : Votre demande"));
   assert.ok(lignes.indexOf("ABIDJAN") < lignes.indexOf("Objet : Votre demande"));
+});
+
+/** Une page fictive avec un tableau de répartition (montants fictifs) entre l'objet et la politesse. */
+function pageAvecTableau({ grille = true } = {}) {
+  const p = page().slice(0, 11); // en-tête et objet
+  p.push(
+    ligne(960, [["Monsieur le Directeur,", 214]]),
+    ligne(1040, [["J'ai l'honneur de vous notifier la répartition des crédits, arrêtée comme suit :", 196]]),
+    ligne(1120, [["Ligne", 220], ["Libellé", 520], ["Montant (FCFA)", 1100]]),
+    ligne(1165, [["6221", 220], ["Frais de", 520], ["1500 000", 1100]]),
+    ligne(1200, [["mission", 520]]),
+    ligne(1245, [["6222", 220], ["Carburant et lubrifiants", 520], ["2 000 000", 1100]]),
+    ligne(1290, [["Total", 520], ["3.500 000", 1100]]),
+    ligne(1370, [["Je vous prie d'agréer, Monsieur le Directeur, l'assurance de ma considération distinguée.", 196]]),
+    ligne(1500, [["LE DIRECTEUR", 1100]]),
+  );
+  return p;
+}
+
+test("un tableau du corps est écrit en lignes et colonnes, montants regroupés, entre deux lignes vides", () => {
+  const t = texteMisEnPage(pageAvecTableau(), LARGEUR, HAUTEUR, true);
+  assert.match(
+    t,
+    /suit :\n\n\| Ligne \| Libellé \| Montant \(FCFA\) \|\n\|---\|---\|---\|\n\| 6221 \| Frais de mission \| 1 500 000 \|\n\| 6222 \| Carburant et lubrifiants \| 2 000 000 \|\n\|  \| Total \| 3 500 000 \|\n\nJe vous prie/,
+  );
+  // L'en-tête reste rendu comme avant.
+  assert.match(t, /^MINISTERE DES FINANCES$/m);
+  assert.match(t, /^Objet : Votre décision de modification budgétaire$/m);
+});
+
+test("un tableau de nombres est reconnu même sans filets", () => {
+  const t = texteMisEnPage(pageAvecTableau(), LARGEUR, HAUTEUR, false);
+  assert.match(t, /^\| 6222 \| Carburant et lubrifiants \| 2 000 000 \|$/m);
+});
+
+test("un courrier sans tableau est rendu comme avant, filets ou non", () => {
+  assert.equal(texteMisEnPage(page(), LARGEUR, HAUTEUR, true), texteMisEnPage(page(), LARGEUR, HAUTEUR));
+  assert.doesNotMatch(texteMisEnPage(page(), LARGEUR, HAUTEUR, true), /\|/);
+});
+
+test("trois signataires côte à côte ne sont pas un tableau sans filets", () => {
+  const p = page().slice(0, 11);
+  p.push(
+    ligne(960, [["Monsieur le Directeur,", 214]]),
+    ligne(1040, [["Les signataires ci-dessous ont arrêté ce qui suit.", 196]]),
+    ligne(1200, [["LE DIRECTEUR", 200], ["LE CONTROLEUR", 700], ["LE MINISTRE", 1200]]),
+    ligne(1400, [["Jean Fictif", 200], ["Paul Exemple", 700], ["Marc Essai", 1200]]),
+  );
+  assert.doesNotMatch(texteMisEnPage(p, LARGEUR, HAUTEUR, false), /\|/);
+});
+
+test("positions : colonnes d'après les couloirs, suite d'une cellule, cellule mal lue rattachée", () => {
+  const mot = (texte, x0, y, confiance = 95) => ({ texte, x0, x1: x0 + texte.length * 15, y0: y, y1: y + H, confiance });
+  const l = (y, ...mots) => ({ mots: mots.map(([t, x, c]) => mot(t, x, y, c)) });
+  const lignes = lignesDeLaPage([
+    l(100, ["N°", 100], ["Imputation", 250], ["Libellé", 500], ["Montant", 1000]),
+    l(150, ["1", 100], ["6221", 250], ["Frais de mission", 500], ["12 500 000", 1000]),
+    l(185, ["à l'intérieur", 500]),
+    // La première ligne du libellé est illisible : seule sa suite est lue.
+    l(230, ["2", 100], ["6235", 250], ["4000000", 1000]),
+    l(265, ["réparation", 500]),
+    l(310, ["3", 100], ["6052", 250], ["Fournitures", 500], ["3 750 000", 1000]),
+  ]);
+  const [t] = trouverTableaux(lignes, H, 0, lignes.length, false);
+  assert.deepEqual(t.tableau.lignes, [
+    ["N°", "Imputation", "Libellé", "Montant"],
+    ["1", "6221", "Frais de mission à l'intérieur", "12 500 000"],
+    ["2", "6235", "réparation", "4 000 000"],
+    ["3", "6052", "Fournitures", "3 750 000"],
+  ]);
+  assert.equal(t.tableau.entete, true);
+});
+
+test("positions : un code collé n'est pas regroupé, une variation signée l'est", () => {
+  const mot = (texte, x0, y) => ({ texte, x0, x1: x0 + texte.length * 15, y0: y, y1: y + H });
+  const l = (y, ...mots) => ({ mots: mots.map(([t, x]) => mot(t, x, y)) });
+  const lignes = lignesDeLaPage([
+    l(100, ["Compte", 100], ["Initial", 600], ["Virement", 1000]),
+    l(150, ["622100", 100], ["12 500 000", 600], ["-2000000", 1000]),
+    l(200, ["623500", 100], ["4 000 000", 600], ["+2000000", 1000]),
+  ]);
+  const [t] = trouverTableaux(lignes, H);
+  assert.deepEqual(t.tableau.lignes.slice(1), [
+    ["622100", "12 500 000", "-2 000 000"],
+    ["623500", "4 000 000", "+2 000 000"],
+  ]);
+});
+
+test("positions : un numéro de téléphone n'est pas regroupé comme un montant", () => {
+  const mot = (texte, x0, y) => ({ texte, x0, x1: x0 + texte.length * 15, y0: y, y1: y + H });
+  const l = (y, ...mots) => ({ mots: mots.map(([t, x]) => mot(t, x, y)) });
+  const lignes = lignesDeLaPage([
+    l(100, ["Service", 100], ["Poste", 600], ["Téléphone", 1000]),
+    l(150, ["Courrier", 100], ["1204", 600], ["27 20 30 52 75", 1000]),
+    l(200, ["Budget", 100], ["1210", 600], ["27 20 30 52 76", 1000]),
+  ]);
+  const [t] = trouverTableaux(lignes, H);
+  assert.equal(t.tableau.lignes[1][2], "27 20 30 52 75");
 });

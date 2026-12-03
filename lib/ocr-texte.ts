@@ -5,15 +5,18 @@
  * - les deux colonnes de l'en-tête (timbre à gauche ; République, ville, date et destinataire à droite) ne
  *   sont plus mélangées ligne à ligne : la colonne de gauche vient d'abord, puis celle de droite, comme
  *   dans un courrier Word ;
- * - les paragraphes sont séparés par une ligne vide, d'après l'espace entre les lignes.
+ * - les paragraphes sont séparés par une ligne vide, d'après l'espace entre les lignes ;
+ * - un tableau (des lignes dont les mots se rangent en colonnes) est écrit en lignes « | cellule | ».
  * Sans dépendance : utilisé par la page (components/ocr.ts) et par les tests.
  */
+import { ecrireTableau } from "./tableaux";
+import { lignesDeLaPage, trouverTableaux, zoneDuCorps } from "./tableaux-position";
 
 export type Boite = { x0: number; y0: number; x1: number; y1: number };
 export type MotLu = { texte: string; confiance: number; boite: Boite };
 export type LigneLue = { mots: MotLu[]; paragraphe: number };
 
-type Segment = { mots: MotLu[]; boite: Boite; haut: number; bas: number; ancre: number; ligne: number; texte: string };
+type Segment = { mots: MotLu[]; boite: Boite; haut: number; bas: number; ancre: number; ligne: number; texte: string; tableau?: boolean };
 type Colonne = "g" | "d" | "p";
 
 /** « Objet : », même mal lu (« Obiet », « 0bjet »). */
@@ -143,9 +146,11 @@ function corriger(ligne: string): string {
 }
 
 /**
- * Le texte d'une page, remis en forme. largeur, hauteur : taille de l'image lue, en pixels.
+ * Le texte d'une page, remis en forme. largeur, hauteur : taille de l'image lue, en pixels ; grille : la
+ * page avait des filets de tableau (effacés avant la lecture). Sans filets, seul un tableau de nombres est
+ * reconnu.
  */
-export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0): string {
+export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0, grille = false): string {
   const toutes = lignes.map((l) => ({ ...l, mots: l.mots.filter((m) => m.texte.trim()) })).filter((l) => l.mots.length);
   const bons = toutes.flatMap((l) => l.mots.filter(bon));
   if (!bons.length) return toutes.map((l) => l.mots.map((m) => m.texte).join(" ")).join("\n");
@@ -171,10 +176,36 @@ export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0)
       .sort((a, b) => a.boite.x0 - b.boite.x0),
   );
 
+  // 1 bis. Tableaux, entre l'objet et la formule de politesse : leurs lignes sont écrites à part.
+  const segments: Segment[] = [];
+  const dansTableau = new Set<number>();
+  try {
+    const posees = lignesDeLaPage(
+      nettoyees.map((ms) => ({ mots: ms.map((m) => ({ texte: m.texte, confiance: m.confiance, ...m.boite })) })),
+    );
+    const [debut, fin] = zoneDuCorps(posees);
+    for (const t of trouverTableaux(posees, h, debut, fin, grille)) {
+      const origines = t.lignes.flatMap((i) => posees[i].origines);
+      const mots = origines.flatMap((n) => nettoyees[n]);
+      if (!mots.length) continue;
+      origines.forEach((n) => dansTableau.add(n));
+      const s = segment(mots, origines[0]);
+      s.haut = t.haut;
+      s.bas = t.bas;
+      s.ancre = t.bas;
+      s.tableau = true;
+      s.texte = ecrireTableau({ ...t.tableau, lignes: t.tableau.lignes.map((r) => r.map((c) => (c ? corriger(c) : c))) });
+      segments.push(s);
+    }
+  } catch {
+    dansTableau.clear();
+    segments.length = 0;
+  }
+
   // 2. Segments : une ligne est coupée là où un grand blanc sépare deux colonnes. Les morceaux restés du
   //    même côté de la page (« N° » … « /MFB/DGBF », séparés par un numéro tamponné) restent ensemble.
-  const segments: Segment[] = [];
   for (const [n, mots] of nettoyees.entries()) {
+    if (dansTableau.has(n)) continue;
     const decoupe: MotLu[][] = [];
     for (const m of mots) {
       const dernier = decoupe[decoupe.length - 1];
@@ -212,6 +243,7 @@ export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0)
   //    par colonne ; ensuite, une ligne courte à gauche n'est que la fin d'un paragraphe.
   // L'objet et la formule d'appel suivent toujours l'en-tête : ils ferment ses deux colonnes.
   const pleine = (s: Segment) =>
+    !!s.tableau ||
     OBJET.test(s.texte) ||
     APPEL.test(s.texte) ||
     (s.boite.x0 < milieu - marge && s.boite.x1 > milieu + marge);
@@ -252,6 +284,7 @@ export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0)
   const pas: number[] = [];
   for (let i = 1; i < sortie.length; i++) {
     const d = sortie[i].s.ancre - sortie[i - 1].s.ancre;
+    if (sortie[i].s.tableau || sortie[i - 1].s.tableau) continue;
     if (sortie[i].colonne === sortie[i - 1].colonne && d > 0.5 * h && d < 3 * h) pas.push(d);
   }
   const interligne = mediane(pas) || 1.5 * h;
@@ -259,7 +292,13 @@ export function texteMisEnPage(lignes: LigneLue[], largeur: number, hauteur = 0)
   let pied = false;
   for (const [i, { s, colonne }] of sortie.entries()) {
     const prec = sortie[i - 1];
-    if (prec) {
+    // Un tableau, seul entre deux lignes vides.
+    if (s.tableau) {
+      texte.push("", s.texte, "");
+      continue;
+    }
+    if (prec?.s.tableau) texte.push("");
+    else if (prec) {
       const d = s.ancre - prec.s.ancre;
       if (!pied && hauteur && corpsCommence && s.haut > 0.88 * hauteur && s.haut - prec.s.bas > 2.5 * interligne) {
         pied = true;
