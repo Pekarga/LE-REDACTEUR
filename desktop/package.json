@@ -1,0 +1,53 @@
+{
+  "name": "le-redacteur-desktop",
+  "productName": "Le rédacteur",
+  "version": "0.6.2",
+  "description": "Le rédacteur : rédige vos courriers administratifs et vos notes au Directeur dans le style de vos courriers signés.",
+  "author": "Le rédacteur",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:dir": "electron-builder --dir --publish never"
+  },
+  "build": {
+    "appId": "app.le-redacteur.desktop",
+    "productName": "Le rédacteur",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.cjs",
+      "modele.cjs",
+      "preload.cjs",
+      "icon.png",
+      "icon.ico",
+      "package.json"
+    ],
+    "icon": "icon.png",
+    "win": {
+      "target": "nsis",
+      "icon": "icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Le rédacteur",
+      "artifactName": "Le-redacteur-Setup-${version}.exe",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeaderIcon": "icon.ico"
+    },
+    "linux": {
+      "target": "dir"
+    },
+    "afterPack": "./after-pack.cjs"
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}
